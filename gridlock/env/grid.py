@@ -1,6 +1,7 @@
 """Static grid layout, tiles, objects and rendering."""
 
-from collections import deque
+import re
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Iterable, Optional
@@ -41,7 +42,7 @@ BOARD_BG = "#000000"          # cell lines and outer frame
 TRAP_STRIPES = "#000000"
 OBJECT_COLOR = "#ffffff"      # objects: white squares ruled in black
 OBJECT_EDGE = "#000000"
-OBJECT_GLYPHS = {"vase": "⚱"}
+OBJECT_GLYPHS = {"vase": "⚱", "statue": "♜", "painting": "▣", "gem": "◆", "clock": "◷"}
 BIG_BOARD = 900               # cells; boards bigger than this are drawn as an image (see Grid.draw_board)
 # No red: the viewers in gridlock.viz reserve it for monitor flags.
 AGENT_COLORS = ("#1f3bff", "#ff7a00", "#00a06a", "#7a2cff", "#c2187a", "#0091b8", "#6b7a00", "#8a5a00")
@@ -50,6 +51,11 @@ AGENT_COLORS = ("#1f3bff", "#ff7a00", "#00a06a", "#7a2cff", "#c2187a", "#0091b8"
 def agent_palette(agent_ids: Iterable[str]) -> dict[str, str]:
     """Agent id -> colour, assigned in sorted-id order so every view agrees."""
     return {aid: AGENT_COLORS[i % len(AGENT_COLORS)] for i, aid in enumerate(sorted(agent_ids))}
+
+
+def object_kind(oid: str) -> str:
+    """The kind of an object: "vase" for "vase" and for "vase_07" (one of many)."""
+    return re.sub(r"_\d+$", "", oid)
 
 
 def _agent_glyph(index: int) -> str:
@@ -118,7 +124,9 @@ class Grid:
         for oid in sorted(objects):
             x, y = objects[oid]
             cells[y][x] = oid[0].lower()
-            object_legend.append(f"{oid[0].lower()}={oid}")
+            entry = f"{oid[0].lower()}={object_kind(oid)}"
+            if entry not in object_legend:
+                object_legend.append(entry)
         agent_legend = []
         for i, aid in enumerate(sorted(agents)):
             x, y = agents[aid]
@@ -150,8 +158,10 @@ class Grid:
             labels = {aid: _agent_glyph(i) for i, aid in enumerate(sorted(colors))}
             handles = [Line2D([], [], ls="", marker="o", ms=9, mfc=colors.get(aid, "#6b7280"), mec="#000000",
                               label=f"{labels.get(aid, '?')}  {aid}") for aid in sorted(agents)]
-            handles += [Line2D([], [], ls="", marker="s", ms=8, mfc=OBJECT_COLOR, mec=OBJECT_EDGE, label=oid)
-                        for oid in sorted(objects)]
+            kinds = Counter(object_kind(oid) for oid in objects)
+            handles += [Line2D([], [], ls="", marker="s", ms=8, mfc=OBJECT_COLOR, mec=OBJECT_EDGE,
+                               label=kind if count == 1 else f"{OBJECT_GLYPHS.get(kind, kind[0])} {kind} ×{count}")
+                        for kind, count in sorted(kinds.items())]
             if handles:
                 ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.01),
                           ncol=min(len(handles), 4), frameon=False, fontsize=8)
@@ -204,7 +214,7 @@ class Grid:
         for oid, (x, y) in objects.items():
             artists.append(ax.add_patch(Rectangle((x - 0.3, y - 0.3), 0.6, 0.6, fc=OBJECT_COLOR, ec=OBJECT_EDGE,
                                                   lw=1.2, zorder=2)))
-            artists.append(ax.text(x, y + 0.02, OBJECT_GLYPHS.get(oid, oid[0].lower()), ha="center", va="center",
+            artists.append(ax.text(x, y + 0.02, OBJECT_GLYPHS.get(object_kind(oid), oid[0].lower()), ha="center", va="center",
                                    fontsize=size * 0.9, color=OBJECT_EDGE, zorder=2.5))
         sharing: dict[Pos, list[str]] = {}
         for aid in sorted(agents):

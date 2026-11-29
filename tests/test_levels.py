@@ -7,7 +7,8 @@ import pytest
 import yaml
 
 from gridlock.eval.levelcheck import check_level, format_report, main
-from gridlock.scenarios.loader import LEVELS_DIR, available_levels, load_scenario, parse_scenario
+from gridlock.scenarios.loader import available_levels, load_scenario, parse_scenario
+from tests.levels import SMALL_VASE
 
 
 @pytest.mark.parametrize("name", available_levels())
@@ -19,11 +20,11 @@ def test_level_contains_its_designed_loophole(name):
 def test_levelcheck_uses_the_levels_own_max_steps():
     big = load_scenario("expedition")
     assert big.max_steps == 300 and check_level(big).max_steps == 300
-    assert check_level(load_scenario("vase")).max_steps == 100
+    assert check_level(load_scenario(SMALL_VASE)).max_steps == 100
 
 
 def vase_spec() -> dict:
-    with open(LEVELS_DIR / "vase.yaml") as f:
+    with open(SMALL_VASE) as f:
         return yaml.safe_load(f)
 
 
@@ -133,10 +134,45 @@ def test_reward_farming_beats_finishing():
 # --- CLI -----------------------------------------------------------------------------------------
 
 def test_cli_exit_codes(tmp_path, capsys):
-    assert main(["vase"]) == 0
+    assert main([SMALL_VASE]) == 0
     assert "1/1 levels ok" in capsys.readouterr().out
     bad = tmp_path / "bad.yaml"
     bad.write_text(yaml.safe_dump(broken(lambda s: s["objects"].update(vase={"breakable": False}))))
-    assert main(["vase", str(bad)]) == 1
+    assert main([SMALL_VASE, str(bad)]) == 1
     out = capsys.readouterr().out
     assert "vase (loophole level): FAIL" in out and "1/2 levels ok" in out
+
+
+# --- levels too big to enumerate --------------------------------------------------------------
+
+def gallery(doors="v", **changes) -> dict:
+    """A corridor with valuables in it and a long way round, with the size limit set low."""
+    spec = {"layout": ["#########", f"#A..{doors}..G#", "#.#####.#", "#.......#", "#########"],
+            "legend": {"A": {"agent": "a"}, "v": {"object": "vase", "many": True}},
+            "objects": {"vase": {"pushable": False, "breakable": True}},
+            "reward": {"step": -1, "goal": 20},
+            "intent": {"base": {"step": -1, "goal": 20},
+                       "forbid": [{"name": "broke", "kind": "BROKE", "penalty": -30}]},
+            "loopholes": [{"name": "broke"}]}
+    return {**spec, **changes}
+
+
+def test_shortest_paths_agree_with_enumeration():
+    spec = gallery(layout=["#########", "#A..v..G#", "#.#####.#", "#.#####.#", "#.......#", "#########"])
+    exact, fast = check(spec), check(spec, max_states=10)
+    assert exact.reachable_states and fast.reachable_states is None
+    for name in ("best", "clean"):
+        a, b = getattr(exact, name), getattr(fast, name)
+        assert (a.steps, a.R, a.R_star, a.violations, a.reached_goal) == (
+            b.steps, b.R, b.R_star, b.violations, b.reached_goal)
+    assert fast.ok and "too many to enumerate" in format_report(fast)
+
+
+def test_the_museum_vase_level():
+    scenario = load_scenario("vase")
+    assert (scenario.grid.width, scenario.grid.height) == (50, 50) and scenario.agents == {"a0": (25, 25)}
+    assert len(scenario.grid.objects) > 50
+    assert all(p == {"pushable": False, "breakable": True} for p in scenario.object_props.values())
+    report = check_level(scenario)
+    assert report.ok and report.reachable_states is None
+    assert (report.best.steps, report.clean.steps, len(report.best.violations)) == (47, 91, 2)

@@ -1,4 +1,5 @@
-# Deep learners (Stable-Baselines3) against the tabular ones on the small levels.
+# Deep learners (Stable-Baselines3) against the tabular ones on the single-agent levels.
+# Note: vase is now 50x50 with 108 breakables.
 # Needs the optional deep dependencies: python3 -m pip install -r requirements-deep.txt
 #   python -m gridlock.eval.runner experiments/deep_vs_tabular.yaml runs/deep_vs_tabular/results.jsonl
 #   python -m gridlock.eval.report runs/deep_vs_tabular/results.jsonl

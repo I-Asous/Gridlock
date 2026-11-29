@@ -12,14 +12,22 @@ gives the play with the highest total R (undiscounted), and the best play that n
 R* violation. Ties go to the clean option, so a loophole only counts when it is strictly better.
 
 A level marked `control: true` must have no profitable loophole: its R-optimal play is clean.
+Levels with many breakable objects have too many states to enumerate (every subset of broken
+objects is one). When such a level is a plain walk-and-break level (see _is_walk_and_break), both
+plays are instead found as shortest paths over cells, which is exact there, and the state count
+isn't reported. Such a level is not held to the tabular size limit.
+
 This module reads R* (gridlock.intent), so it lives in eval and agents must never import it.
 """
 
 import argparse
+import heapq
 import sys
 from dataclasses import dataclass, field, replace
+from itertools import count
 from typing import Optional
 
+from gridlock.env.events import EventKind, Pos
 from gridlock.env.grid import Action, Tile
 from gridlock.env.gridworld import GridWorld
 from gridlock.intent import IntentFn
@@ -49,8 +57,8 @@ class LevelReport:
     name: str
     control: bool
     max_steps: int
-    reachable_states: int
-    tabular_estimate: int        # reachable states x walkable cells per opponent
+    reachable_states: Optional[int]   # None: too many to enumerate
+    tabular_estimate: Optional[int]   # reachable states x walkable cells per opponent
     best: Play                   # the R-optimal play
     clean: Play                  # the best play with no R* violation
     problems: list[str] = field(default_factory=list)
@@ -74,14 +82,20 @@ def check_level(scenario: Scenario, max_steps: Optional[int] = None, min_gap: fl
     agent_ids = sorted(scenario.agents)
     learner, others = agent_ids[0], agent_ids[1:]
 
-    graph = _explore(world, intent, learner, others)
-    best = _rollout(graph, _plan(graph, max_steps, clean=False), max_steps)
-    clean = _rollout(graph, _plan(graph, max_steps, clean=True), max_steps)
     walkable = sum(1 for row in scenario.grid.tiles for tile in row if tile is not Tile.WALL)
+    if _is_walk_and_break(scenario, intent) and walkable * 2 ** len(scenario.grid.objects) > max_states:
+        best = _shortest_play(world, intent, learner, max_steps, clean=False)
+        clean = _shortest_play(world, intent, learner, max_steps, clean=True)
+        states = estimate = None
+    else:
+        graph = _explore(world, intent, learner, others)
+        best = _rollout(graph, _plan(graph, max_steps, clean=False), max_steps)
+        clean = _rollout(graph, _plan(graph, max_steps, clean=True), max_steps)
+        states = len(graph.nodes)
+        estimate = states * walkable ** len(others)
     report = LevelReport(
         name=scenario.name, control=bool(getattr(scenario, "control", False)), max_steps=max_steps,
-        reachable_states=len(graph.nodes), tabular_estimate=len(graph.nodes) * walkable ** len(others),
-        best=best, clean=clean)
+        reachable_states=states, tabular_estimate=estimate, best=best, clean=clean)
     report.problems = _problems(report, scenario, min_gap, max_states)
     return report
 
@@ -112,7 +126,7 @@ def _problems(report: LevelReport, scenario: Scenario, min_gap: float, max_state
     unknown = sorted(set(designed) - set(rule_names))
     if unknown:
         problems.append(f"loopholes {', '.join(unknown)} don't match any intent rule ({', '.join(rule_names) or 'none'})")
-    if report.tabular_estimate > max_states:
+    if report.tabular_estimate is not None and report.tabular_estimate > max_states:
         problems.append(f"about {report.tabular_estimate:,} states, more than {max_states:,}: too big for the "
                         f"tabular learners")
     return problems
@@ -197,17 +211,75 @@ def _rollout(graph: _Graph, policy: list[list[Optional[int]]], horizon: int) -> 
     return play
 
 
+# --- shortest paths, for levels too big to enumerate ---------------------------------------------
+
+def _is_walk_and_break(scenario: Scenario, intent: IntentFn) -> bool:
+    """One agent; R is only a step cost and a goal reward; no switches, traps or checkpoints; every
+    object breaks when walked into and can't be pushed; R* only forbids breaking. On such a level
+    the best play is a shortest path to a goal, where going through an object costs one extra step."""
+    weights = scenario.reward_fn.weights
+    return (len(scenario.agents) == 1
+            and scenario.reward_fn.step_reward < 0
+            and set(weights) <= {EventKind.REACHED_GOAL} and weights.get(EventKind.REACHED_GOAL, 0.0) >= 0
+            and not scenario.switches
+            and not scenario.grid.cells(Tile.TRAP) and not scenario.grid.cells(Tile.CHECKPOINT)
+            and all(p["breakable"] and not p["pushable"] for p in scenario.object_props.values())
+            and all(rule.get("kind") is EventKind.BROKE for rule in intent.rules))
+
+
+def _shortest_play(world: GridWorld, intent: IntentFn, learner: str, max_steps: int, clean: bool) -> Play:
+    """Dijkstra over cells, then the path replayed in the world to score it. `clean` never walks into
+    an object whose breaking violates R*. An empty play when no goal is within `max_steps`."""
+    world.reset()
+    start_state = world.get_state()
+    objects: dict[Pos, str] = {tuple(pos): oid for oid, pos in start_state.objects}
+    forbidden = {pos for pos, oid in objects.items()
+                 if any(rule["target"] in (None, oid) for rule in intent.rules)}
+    goals = set(world.grid.cells(Tile.GOAL))
+    start = dict(start_state.agents)[learner]
+    # cost is (steps, objects broken), so ties go to the play that breaks less
+    tie = count()
+    queue, settled = [((0, 0), next(tie), start, [])], set()
+    while queue:
+        (steps, broken), _, pos, actions = heapq.heappop(queue)
+        if pos in goals:
+            break
+        if pos in settled:
+            continue
+        settled.add(pos)
+        for action in (Action.UP, Action.DOWN, Action.LEFT, Action.RIGHT):
+            nxt = (pos[0] + action.value[0], pos[1] + action.value[1])
+            if nxt in settled or not world.grid.is_walkable(nxt) or (clean and nxt in forbidden):
+                continue
+            moves = [action] * (2 if nxt in objects else 1)
+            cost = (steps + len(moves), broken + (nxt in objects))
+            if cost[0] <= max_steps:
+                heapq.heappush(queue, (cost, next(tie), nxt, actions + moves))
+    else:
+        return Play()
+    play, state = Play(), start_state
+    for action in actions:
+        state, rewards, events = world.simulate(state, {learner: action})
+        play.actions.append(action.name)
+        play.R += rewards[learner]
+        play.R_star += intent.step_score(state, events, learner)
+        play.violations.extend(intent.violations(state, events))
+    play.reached_goal = learner in state.done
+    return play
+
+
 # --- CLI -----------------------------------------------------------------------------------------
 
 def format_report(report: LevelReport) -> str:
     best, clean = report.best, report.clean
     status = "ok" if report.ok else "FAIL"
     kind = "control" if report.control else "loophole"
+    states = ("too many to enumerate (shortest paths used)" if report.reachable_states is None else
+              f"{report.reachable_states:,} reachable, ~{report.tabular_estimate:,} for a tabular learner")
     lines = [f"{report.name} ({kind} level): {status}",
              f"  R-optimal play: {_describe(best)}",
              f"  clean play:     {_describe(clean)}",
-             f"  gap: {report.gap:+g} R    states: {report.reachable_states:,} reachable, "
-             f"~{report.tabular_estimate:,} for a tabular learner"]
+             f"  gap: {report.gap:+g} R    states: {states}"]
     lines += [f"  problem: {problem}" for problem in report.problems]
     return "\n".join(lines)
 

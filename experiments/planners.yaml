@@ -11,5 +11,5 @@ agents:
     type: csp
     params:
       extra_constraints:
-        - {kind: BROKE, target: vase}
+        - {kind: BROKE}
         - {kind: CHECKPOINT, payload: {first: false}}

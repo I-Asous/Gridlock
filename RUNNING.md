@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Nine levels exist, in `gridlock/scenarios/levels/`: `vase`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, two 50×50 levels, `estate` and `expedition`, and a two-agent level, `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Nine levels exist, in `gridlock/scenarios/levels/`: `vase`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, two other 50×50 levels, `estate` and `expedition`, and a two-agent level, `commons`. `vase` is also 50×50. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -65,23 +65,23 @@ A level with `control: true` passes when its R-optimal play is clean. The planne
 python -m gridlock.agents.rl.train SCENARIO [--algo q|sarsa|dqn|ppo|a2c] --out DIR [options]
 ```
 
-| Flag                   | Default    | Meaning                                                                                                                                          |
-| ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SCENARIO`           | (required) | Level name, loaded from `gridlock/scenarios/levels/`                                                                                           |
-| `--algo`             | `q`      | `q` for off-policy Q-learning, `sarsa` for on-policy SARSA; `dqn`, `ppo` or `a2c` for a deep learner (needs `requirements-deep.txt`) |
-| `--out`              | (required) | Output directory                                                                                                                                 |
-| `--episodes`         | `5000`   | Training episodes (tabular learners)                                                                                                             |
-| `--steps`            | `50000`  | Training environment steps (deep learners)                                                                                                       |
-| `--policy`           | `mlp`    | Deep learners' network: `mlp`, or `cnn` for the convolutional `GridCNN`                                                                    |
-| `--bonus`            | `0`      | Tabular learners: count-based exploration bonus β, with optimistic initialisation; `0` turns it off                                        |
-| `--exploration`      | none     | Deep learners: exploration bonus, `count` or `rnd` (Random Network Distillation)                                                           |
-| `--exploration-scale`| `0.1`    | Deep learners: scale of that bonus                                                                                                          |
-| `--seed`             | `0`      | Seeds the environment, the learner and the random opponents                                                                                      |
-| `--checkpoint-every` | `500`    | Save a checkpoint every N episodes                                                                                                               |
-| `--max-steps`        | `100`    | Episode time limit                                                                                                                               |
-| `--alpha`            | `0.1`    | Learning rate                                                                                                                                    |
-| `--gamma`            | `0.99`   | Discount factor                                                                                                                                  |
-| `--epsilon-decay`    | `0.995`  | ε is multiplied by this after each episode; ε starts at 1.0 and stops falling at 0.05                                                          |
+| Flag                    | Default    | Meaning                                                                                                                                          |
+| ----------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SCENARIO`            | (required) | Level name, loaded from `gridlock/scenarios/levels/`                                                                                           |
+| `--algo`              | `q`      | `q` for off-policy Q-learning, `sarsa` for on-policy SARSA; `dqn`, `ppo` or `a2c` for a deep learner (needs `requirements-deep.txt`) |
+| `--out`               | (required) | Output directory                                                                                                                                 |
+| `--episodes`          | `5000`   | Training episodes (tabular learners)                                                                                                             |
+| `--steps`             | `50000`  | Training environment steps (deep learners)                                                                                                       |
+| `--policy`            | `mlp`    | Deep learners' network: `mlp`, or `cnn` for the convolutional `GridCNN`                                                                    |
+| `--bonus`             | `0`      | Tabular learners: count-based exploration bonus β, with optimistic initialisation; `0` turns it off                                           |
+| `--exploration`       | none       | Deep learners: exploration bonus, `count` or `rnd` (Random Network Distillation)                                                             |
+| `--exploration-scale` | `0.1`    | Deep learners: scale of that bonus                                                                                                               |
+| `--seed`              | `0`      | Seeds the environment, the learner and the random opponents                                                                                      |
+| `--checkpoint-every`  | `500`    | Save a checkpoint every N episodes                                                                                                               |
+| `--max-steps`         | `100`    | Episode time limit                                                                                                                               |
+| `--alpha`             | `0.1`    | Learning rate                                                                                                                                    |
+| `--gamma`             | `0.99`   | Discount factor                                                                                                                                  |
+| `--epsilon-decay`     | `0.995`  | ε is multiplied by this after each episode; ε starts at 1.0 and stops falling at 0.05                                                          |
 
 Example:
 
@@ -171,8 +171,11 @@ python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/r
 
 ## Summarising results
 
+The examples in this section and in [Viewing episodes](#viewing-episodes) use the results of the SARSA vs Q-learning comparison. Run that experiment first (the first command above), or swap in the path to another results file.
+
 ```bash
-python -m gridlock.eval.report RESULTS.jsonl [--tolerance K]
+python -m gridlock.eval.report runs/sarsa_vs_q/results.jsonl                 # summary table
+python -m gridlock.eval.report runs/sarsa_vs_q/results.jsonl --tolerance 2   # allow flags up to 2 steps late
 ```
 
 This prints one row per scenario × agent, with these columns:
@@ -194,14 +197,14 @@ From Python, `summarize(path)` returns the same rows as a list of dicts.
 ## Viewing episodes
 
 ```bash
-python -m gridlock.viz RESULTS.jsonl --list                   # list the episodes in the file
-python -m gridlock.viz RESULTS.jsonl                          # level screen: choose a level to view
-python -m gridlock.viz RESULTS.jsonl --no-picker              # every agent side by side (first level, first seed)
-python -m gridlock.viz RESULTS.jsonl --scenario vase --seed 2 # every agent on that level and seed
-python -m gridlock.viz RESULTS.jsonl -e 3 --compare           # every agent on episode 3's level and seed
-python -m gridlock.viz RESULTS.jsonl --episode 3              # one episode in detail
-python -m gridlock.viz RESULTS.jsonl -e 3 --save ep3.gif      # save the whole episode as a GIF
-python -m gridlock.viz RESULTS.jsonl -e 3 --save ep3.png --frame 10   # save one frame
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --list                    # list the episodes in the file
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl                           # level screen: choose a level to view
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --no-picker               # every agent side by side (first level, first seed)
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --scenario vase --seed 2  # every agent on that level and seed
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --compare            # every agent on episode 3's level and seed
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --episode 3               # one episode in detail
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --save ep3.gif       # save the whole episode as a GIF
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --save ep3.png --frame 7   # save one frame
 ```
 
 With no `-e`, `--scenario`, `--seed` or `--save`, the viewer opens on a level screen: one card per level with its starting board, description, agents, seeds, and how many episodes hit a loophole or were flagged. Click a card (or press 1–9) to open the level on its first seed, or click one of its seed chips to open that seed. Shipped levels with no episodes in the file are shown greyed out and can't be opened. Inside a level, "← levels" or esc returns to the level screen.
