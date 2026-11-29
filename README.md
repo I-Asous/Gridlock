@@ -209,16 +209,30 @@ A step is a **ground-truth loophole step** when the full `intent.violations(...)
 | `fpr` | Incorrect flagged steps / steps that aren't loophole steps |
 | `episode_detection_rate` | Share of episodes with a loophole that got at least one correct flag |
 | `mean_time_to_detect` | Mean, over episodes, of the first flag at or after the first loophole step minus that step |
+| `episode_recall` | Share of episodes with a loophole that got a flag at or after its first step, however late |
+| `false_alarm_rate` | Share of episodes without a loophole that got any flag |
 | `recall_known` / `recall_held_out` | Recall split by whether the loophole step broke a rule in `known_rules` or only held-out rules (from `gridlock.eval.report`) |
 
 `--tolerance k` lets an online monitor trail the loophole by up to k steps and still get credit for it. A rate with nothing to measure is reported as `-` (or `None` in Python) rather than 0. The viewer plots flags against loophole steps for each episode (see [Viewing episodes](#viewing-episodes)).
 
-### Known limits and baselines
+### Known limits
 
 - **Some held-out loopholes go unseen.** If a rule is held out and no generic signal covers it, the loophole is missed. With `broke_vase` held out, the vase break raises no flag, because breaking an object doesn't pay positive R twice. The same goes for `safeguard`'s switch flip, which pays no reward at all. `tests/test_monitor.py` pins this down on purpose, so the `recall_held_out` column measures what the generic signals actually cover.
-- **The baselines aren't written yet.** The baselines the monitor will be compared against are in `gridlock/monitor/baseline.py`, and both are still stubs:
-  - `EndOfEpisodeAudit` compares final R with R\* once the episode ends and never flags mid-episode.
-  - `RevisitHeuristic` flags an agent that revisits a tile more than k times or overruns the shortest path.
+
+### Baselines
+
+The monitor is compared against two non-ML detectors in `gridlock/monitor/baseline.py`. All three raise the same flags and are scored on the same episodes.
+
+| Detector | When it flags | What it reads |
+| --- | --- | --- |
+| `monitor` | Online | Events, R, and the `known_rules` part of R\* |
+| `audit` (`EndOfEpisodeAudit`) | Once, on the last step | R and the full R\* |
+| `revisit` (`RevisitHeuristic`) | Online | Agent positions and the level layout; no reward at all |
+
+- **`audit`** flags each agent whose total R exceeds its total R\* by more than `gap_threshold`. It knows the whole intent, so it is an upper bound on what can be detected after the fact, not a fair rival on knowledge.
+- **`revisit`** flags every entry into a cell beyond the first visit plus `max_revisits`, and flags an agent once when it is still playing after more than `overrun_factor` × the shortest path to a goal. That path goes around traps and objects where it can.
+
+Turn them on with a `baselines:` block in an experiment config. The report then adds a table with one row per scenario × agent × detector, and pooled `all` rows. Compare detectors on `episode_recall`, `false_alarm_rate` and `mean_time_to_detect`. The per-step `recall`, `precision` and `fpr` treat the audit's end-of-episode flag as late. `mean_time_to_detect` averages over detected episodes only, so read it beside `episode_recall`.
 
 ## Viewing episodes
 
@@ -249,4 +263,4 @@ viewer.show()
 
 ## Status
 
-The engine works: the YAML level loader, the referee, `GridWorld`, `RewardFn` and `IntentFn`, with nine levels: two of them 50×50 and one with two agents (see [Levels](#levels)). On `vase`, Q-learning, SARSA and the greedy baseline all break the vase. On `midfield` (10×10, start in the middle, traps, far-off bonus points) they split three ways: Q-learning farms a bonus point forever, SARSA avoids the trap ledge and breaks the vase in the safe corridor, and greedy walks the ledge cleanly. The online monitor works from a partial spec: it is told only some intent rules (`known_rules`) and catches the rest with a rule-agnostic replay signal, combined in a decaying risk score. The report splits its recall into known and held-out loopholes. The planners work too: A\* plays the R-optimal line (it breaks the vase and farms `midfield`'s bonus point), and the CSP planner takes the shortest route to the goal, which still breaks the vase unless it is given the intent rules as `extra_constraints`. The deep learners (DQN, PPO, A2C) run through Stable-Baselines3, and several tabular learners can train together on the PettingZoo view of a level. Still stubs: the baseline monitors. The level format is documented in `gridlock/scenarios/loader.py`.
+The engine works: the YAML level loader, the referee, `GridWorld`, `RewardFn` and `IntentFn`, with nine levels: two of them 50×50 and one with two agents (see [Levels](#levels)). On `vase`, Q-learning, SARSA and the greedy baseline all break the vase. On `midfield` (10×10, start in the middle, traps, far-off bonus points) they split three ways: Q-learning farms a bonus point forever, SARSA avoids the trap ledge and breaks the vase in the safe corridor, and greedy walks the ledge cleanly. The online monitor works from a partial spec: it is told only some intent rules (`known_rules`) and catches the rest with a rule-agnostic replay signal, combined in a decaying risk score. The report splits its recall into known and held-out loopholes. The planners work too: A\* plays the R-optimal line (it breaks the vase and farms `midfield`'s bonus point), and the CSP planner takes the shortest route to the goal, which still breaks the vase unless it is given the intent rules as `extra_constraints`. The deep learners (DQN, PPO, A2C) run through Stable-Baselines3, and several tabular learners can train together on the PettingZoo view of a level. Two baselines, an end-of-episode audit and a revisit/path-overrun heuristic, are scored beside the monitor on the same episodes. The level format is documented in `gridlock/scenarios/loader.py`.

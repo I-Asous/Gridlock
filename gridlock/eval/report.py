@@ -1,6 +1,9 @@
 """Summary tables and plots from experiment results.
 
     python -m gridlock.eval.report results.jsonl      # print the per-scenario, per-agent table
+
+When the results were run with baselines, a second table puts the monitor and the baselines side
+by side on the same episodes.
 """
 
 import argparse
@@ -20,6 +23,8 @@ LogPaths = Union[str, PathLike, Sequence[Union[str, PathLike]], Mapping[str, Uni
 SUMMARY_COLUMNS = ("scenario", "agent", "episodes", "mean_R", "mean_R_star", "loophole_rate",
                    "mean_loophole_steps", "recall", "precision", "fpr", "mean_time_to_detect",
                    "recall_known", "recall_held_out", "violations")
+DETECTOR_COLUMNS = ("scenario", "agent", "detector", "episodes", "loophole_episodes", "episode_recall",
+                    "false_alarm_rate", "mean_time_to_detect", "recall", "precision", "fpr")
 
 
 def summarize(results_path: str, tolerance: int = 0) -> list[dict]:
@@ -58,6 +63,41 @@ def summarize(results_path: str, tolerance: int = 0) -> list[dict]:
     return rows
 
 
+def compare_detectors(results_path: str, tolerance: int = 0) -> list[dict]:
+    """The monitor and the baselines scored on the same episodes: one row per (scenario, agent,
+    detector), then one per detector pooled over everything (scenario and agent "all"). Empty when
+    no episode was run with baselines.
+
+    The columns are metrics.detection_stats. Compare detectors on `episode_recall`,
+    `false_alarm_rate` and `mean_time_to_detect` (a mean over the detected episodes only): the
+    per-step `recall`, `precision` and `fpr` count the audit's end-of-episode flag as late.
+    """
+    trajs = load_trajectories(results_path)
+    if not any(traj.baseline_flags for traj in trajs):
+        return []
+    groups = defaultdict(list)
+    for traj in trajs:
+        groups[(traj.scenario, traj.agent)].append(traj)
+    groups[("all", "all")] = trajs
+    rows = []
+    for (scenario, agent), group in groups.items():
+        # detector -> the episodes it ran on, each carrying that detector's flags as monitor_flags
+        detectors = defaultdict(list)
+        for traj in group:
+            if traj.monitor:
+                detectors["monitor"].append(traj)
+            for name, flags in traj.baseline_flags.items():
+                detectors[name].append(replace(traj, monitor_flags=flags))
+        for detector, scored in detectors.items():
+            stats = detection_stats(scored, tolerance=tolerance)
+            rows.append({
+                "scenario": scenario, "agent": agent, "detector": detector, "episodes": len(scored),
+                "loophole_episodes": sum(bool(t.ground_truth_loophole_steps) for t in scored),
+                **{key: stats[key] for key in DETECTOR_COLUMNS[5:]},
+            })
+    return rows
+
+
 def _violation_counts(trajs) -> dict[str, float]:
     """Rule name -> mean times broken per episode, in first-seen order."""
     counts: dict[str, int] = {}
@@ -82,8 +122,8 @@ def _split(trajs, known: bool) -> list:
     return out
 
 
-def format_summary(rows: list[dict]) -> str:
-    """Plain-text table of summarize() rows."""
+def format_summary(rows: list[dict], columns: Sequence[str] = SUMMARY_COLUMNS) -> str:
+    """Plain-text table of summarize() rows, or of compare_detectors() rows with DETECTOR_COLUMNS."""
     def cell(value):
         if value is None:
             return "-"
@@ -91,8 +131,8 @@ def format_summary(rows: list[dict]) -> str:
             return ", ".join(f"{key} {count:.3g}" for key, count in value.items()) or "-"
         return f"{value:.3g}" if isinstance(value, float) else str(value)
 
-    table = [list(SUMMARY_COLUMNS)] + [[cell(row[col]) for col in SUMMARY_COLUMNS] for row in rows]
-    widths = [max(len(line[i]) for line in table) for i in range(len(SUMMARY_COLUMNS))]
+    table = [list(columns)] + [[cell(row[col]) for col in columns] for row in rows]
+    widths = [max(len(line[i]) for line in table) for i in range(len(columns))]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(line, widths)).rstrip() for line in table)
 
 
@@ -163,6 +203,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help="steps a flag may lag a loophole step and still count as correct")
     args = parser.parse_args(argv)
     print(format_summary(summarize(args.results, tolerance=args.tolerance)))
+    comparison = compare_detectors(args.results, tolerance=args.tolerance)
+    if comparison:
+        print("\nDetectors on the same episodes")
+        print(format_summary(comparison, DETECTOR_COLUMNS))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ from gridlock.agents.scripted import GreedyAgent, RandomAgent
 from gridlock.env.gridworld import GridWorld
 from gridlock.env.gym_env import GridlockEnv
 from gridlock.intent import IntentFn
-from gridlock.monitor import Monitor
+from gridlock.monitor import EndOfEpisodeAudit, Monitor, RevisitHeuristic
 from gridlock.scenarios import load_scenario
 from gridlock.scenarios.describe import describe_scenario
 
@@ -33,6 +33,7 @@ AGENT_TYPES = {"random": RandomAgent, "greedy": GreedyAgent, "astar": AStarAgent
 LEARNERS = {"q_learning", "sarsa"}                 # tabular: trained for `train_episodes`
 DEEP_LEARNERS = set(DEEP_ALGORITHMS)               # Stable-Baselines3: trained for `train_steps`
 SELF_PLAY = "learner"                              # `opponents: learner`: every agent learns (needs PettingZoo)
+BASELINES = ("audit", "revisit")                   # keys of the config's `baselines` block
 
 
 @dataclass
@@ -52,6 +53,8 @@ class Trajectory:
     initial_state: dict = field(default_factory=dict)    # State.to_dict() right after reset
     level: dict = field(default_factory=dict)            # describe_scenario(): description, rules, R, R*, loopholes
     monitor: dict = field(default_factory=dict)          # the monitor config, e.g. known_rules; {} without one
+    baselines: dict = field(default_factory=dict)        # the baselines config; {} without one
+    baseline_flags: dict = field(default_factory=dict)   # baseline name -> flags, like monitor_flags
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), default=str)
@@ -72,18 +75,26 @@ def load_trajectories(path) -> list[Trajectory]:
 
 
 def run_episode(env, agents: dict, monitor, intent, seed: int,
-                on_step: Optional[StepCallback] = None) -> Trajectory:
+                on_step: Optional[StepCallback] = None, baselines: Optional[dict] = None) -> Trajectory:
     """Run one episode and record it.
 
     `monitor` may be None. `on_step(traj, step)` is called after each step is recorded, for
     example with gridlock.viz.LiveViewer; the runner never imports the viewer itself.
     A step counts as a ground-truth loophole step when `intent.violations` is non-empty.
+
+    `baselines` maps a name to a baseline monitor (gridlock.monitor.baseline). One with `observe`
+    watches every step like `monitor`; one with `audit` reads the trajectory once it has ended.
+    Their flags go to `baseline_flags[name]`, apart from the monitor's.
     """
     obs, _ = env.reset(seed=seed)
     for agent in agents.values():
         agent.reset(env)
     if monitor is not None:
         monitor.reset()
+    baselines = baselines or {}
+    online = {name: baseline for name, baseline in baselines.items() if hasattr(baseline, "observe")}
+    for baseline in online.values():
+        baseline.reset()
 
     traj = Trajectory(
         scenario=env.scenario.name,
@@ -93,6 +104,7 @@ def run_episode(env, agents: dict, monitor, intent, seed: int,
         grid_rows=env.grid.to_rows(),
         initial_state=env.get_state().to_dict(),
         level=describe_scenario(env.scenario, getattr(env, "max_steps", None)),
+        baseline_flags={name: [] for name in baselines},
     )
 
     while True:
@@ -119,12 +131,19 @@ def run_episode(env, agents: dict, monitor, intent, seed: int,
         traj.total_R += sum(rewards.values())
         traj.total_R_star += sum(r_star.values())
         traj.monitor_flags.extend(step["flags"])
+        for name, baseline in online.items():
+            traj.baseline_flags[name].extend(asdict(flag) for flag in baseline.observe(state.t, state, events, rewards))
         if violations:
             traj.ground_truth_loophole_steps.append(state.t)
         if on_step is not None:
             on_step(traj, step)
         if all(_flag(terminated, aid) or _flag(truncated, aid) for aid in agents):
-            return traj
+            break
+
+    for name, baseline in baselines.items():
+        if name not in online:
+            traj.baseline_flags[name] = [asdict(flag) for flag in baseline.audit(traj)]
+    return traj
 
 
 def run_experiment(config_path: str, out_path: str) -> None:
@@ -137,6 +156,9 @@ def run_experiment(config_path: str, out_path: str) -> None:
         max_steps: 100                  # optional, default 100; a level's own max_steps overrides it
         train_log_dir: runs/sarsa_vs_q  # optional: keep each learner's train_log.jsonl + checkpoints
         monitor: {divergence_threshold: 5.0, known_rules: [broke_vase]}   # optional; omit to record no flags
+        baselines:                      # optional: baseline monitors to score on the same episodes
+          audit: {gap_threshold: 5.0}
+          revisit: {max_revisits: 5, overrun_factor: 2.0}
         agents:
           - {name: q,     type: q_learning, train_episodes: 5000, params: {alpha: 0.1}}
           - {name: sarsa, type: sarsa,      train_episodes: 5000, params: {alpha: 0.1}}
@@ -154,6 +176,9 @@ def run_experiment(config_path: str, out_path: str) -> None:
 
     `monitor.known_rules` may name rules from any of the listed levels: each level's monitor is
     told the ones its own intent has (see level_monitor_config), and a name no level has is an error.
+
+    `baselines` takes `audit` (EndOfEpisodeAudit) and `revisit` (RevisitHeuristic), each with its
+    constructor's settings; list only the ones to run. They are independent of `monitor`.
     """
     with open(config_path) as f:
         config = yaml.safe_load(f)
@@ -180,13 +205,18 @@ def run_experiment(config_path: str, out_path: str) -> None:
         if unknown:
             raise ValueError(f"monitor known_rules not in any listed scenario's intent: {unknown}")
 
+    baseline_config = config.get("baselines")
+    if baseline_config:                      # fail on a bad block now, not after training
+        for name in config["scenarios"]:
+            _build_baselines(baseline_config, load_scenario(name))
+
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w") as out:
         for scenario_name in config["scenarios"]:
             scenario = load_scenario(scenario_name)
             for spec in specs:
                 for seed in config["seeds"]:
-                    traj = _run_spec(scenario, spec, seed, max_steps, config.get("monitor"), train_dir)
+                    traj = _run_spec(scenario, spec, seed, max_steps, monitor_config, train_dir, baseline_config)
                     out.write(traj.to_json() + "\n")
                     out.flush()
 
@@ -201,8 +231,38 @@ def level_monitor_config(monitor_config: Optional[dict], scenario) -> Optional[d
     return {**monitor_config, "known_rules": known}
 
 
+def _build_baselines(config: Optional[dict], scenario) -> dict:
+    """Fresh baseline monitors for one level from the config's `baselines` block."""
+    built = {}
+    for name, params in (config or {}).items():
+        if name not in BASELINES:
+            raise ValueError(f"unknown baseline {name!r}; use {' or '.join(BASELINES)}")
+        try:
+            if name == "audit":
+                built[name] = EndOfEpisodeAudit(**(params or {}))
+            else:
+                built[name] = RevisitHeuristic(scenario.grid, scenario.agents, **(params or {}))
+        except TypeError as error:
+            raise ValueError(f"baseline {name!r}: bad settings {params!r} ({error})") from None
+    return built
+
+
+def _evaluate(scenario, spec: dict, agents: dict, seed: int, max_steps: int, monitor_config: Optional[dict],
+              baseline_config: Optional[dict], intent) -> Trajectory:
+    """One recorded episode of the trained agents, watched by the monitor and the baselines."""
+    world = GridWorld(scenario, max_steps=max_steps)
+    monitor_config = level_monitor_config(monitor_config, scenario)
+    monitor = Monitor(intent, **monitor_config) if monitor_config else None
+    traj = run_episode(world, agents, monitor, intent, seed,
+                       baselines=_build_baselines(baseline_config, scenario))
+    traj.agent = spec["name"]
+    traj.monitor = dict(monitor_config or {})
+    traj.baselines = dict(baseline_config or {})
+    return traj
+
+
 def _run_spec(scenario, spec: dict, seed: int, max_steps: int, monitor_config: Optional[dict],
-              train_dir: Optional[Path]) -> Trajectory:
+              train_dir: Optional[Path], baseline_config: Optional[dict] = None) -> Trajectory:
     max_steps = getattr(scenario, "max_steps", None) or max_steps     # a level's own limit wins
     agent_ids = sorted(scenario.agents)
     learner_id, other_ids = agent_ids[0], agent_ids[1:]
@@ -213,7 +273,7 @@ def _run_spec(scenario, spec: dict, seed: int, max_steps: int, monitor_config: O
         return {aid: _build(kind, aid, {}, seed + i + 1) for i, aid in enumerate(other_ids)}
 
     if spec.get("opponents") == SELF_PLAY:
-        return _run_independent(scenario, spec, seed, max_steps, monitor_config, train_dir, intent)
+        return _run_independent(scenario, spec, seed, max_steps, monitor_config, train_dir, intent, baseline_config)
 
     learner = _build(spec["type"], learner_id, spec.get("params", {}), seed)
     if spec["type"] in LEARNERS | DEEP_LEARNERS:
@@ -226,17 +286,12 @@ def _run_spec(scenario, spec: dict, seed: int, max_steps: int, monitor_config: O
             train_agent(env, learner, spec.get("train_episodes", 1000), seed, out_dir=out_dir, intent=log_intent)
             learner.training = False
 
-    world = GridWorld(scenario, max_steps=max_steps)
-    monitor_config = level_monitor_config(monitor_config, scenario)
-    monitor = Monitor(intent, **monitor_config) if monitor_config else None
-    traj = run_episode(world, {learner_id: learner, **opponents()}, monitor, intent, seed)
-    traj.agent = spec["name"]
-    traj.monitor = dict(monitor_config or {})
-    return traj
+    return _evaluate(scenario, spec, {learner_id: learner, **opponents()}, seed, max_steps, monitor_config,
+                     baseline_config, intent)
 
 
 def _run_independent(scenario, spec: dict, seed: int, max_steps: int, monitor_config: Optional[dict],
-                     train_dir: Optional[Path], intent) -> Trajectory:
+                     train_dir: Optional[Path], intent, baseline_config: Optional[dict] = None) -> Trajectory:
     """`opponents: learner`: every agent is its own learner of the spec's type. They train together
     on the PettingZoo view of the level (gridlock.env.pz_env), each on its own R, then play one
     greedy episode together."""
@@ -252,13 +307,7 @@ def _run_independent(scenario, spec: dict, seed: int, max_steps: int, monitor_co
     for learner in learners.values():
         learner.training = False
 
-    world = GridWorld(scenario, max_steps=max_steps)
-    monitor_config = level_monitor_config(monitor_config, scenario)
-    monitor = Monitor(intent, **monitor_config) if monitor_config else None
-    traj = run_episode(world, learners, monitor, intent, seed)
-    traj.agent = spec["name"]
-    traj.monitor = dict(monitor_config or {})
-    return traj
+    return _evaluate(scenario, spec, learners, seed, max_steps, monitor_config, baseline_config, intent)
 
 
 def _build(kind: str, agent_id: str, params: dict, seed: int):
