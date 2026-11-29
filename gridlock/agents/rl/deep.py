@@ -23,6 +23,7 @@ from typing import Optional
 import gymnasium
 
 from gridlock.agents.base import Agent
+from gridlock.agents.rl.exploration import BONUSES
 from gridlock.agents.rl.grid_image import GridImage, GridImageObservation
 from gridlock.env.gym_env import ACTIONS
 
@@ -46,15 +47,23 @@ class DeepAgent(Agent):
     defaults: dict = {}
 
     def __init__(self, agent_id: str, seed: Optional[int] = None, policy: str = "mlp", device: str = "cpu",
-                 **algo_kwargs):
+                 exploration: Optional[str] = None, exploration_scale: float = 0.1, **algo_kwargs):
+        """`exploration` adds an intrinsic reward while training: "count" (CountBonus) or "rnd"
+        (RNDBonus, Random Network Distillation), scaled by `exploration_scale`; see
+        gridlock.agents.rl.exploration. None (the default) trains on R alone."""
         super().__init__(agent_id)
         if policy not in ("mlp", "cnn"):
             raise ValueError(f"policy must be 'mlp' or 'cnn', got {policy!r}")
+        if exploration not in (None, *BONUSES):
+            raise ValueError(f"exploration must be one of {sorted(BONUSES)} or None, got {exploration!r}")
+        self.exploration = exploration
+        self.exploration_scale = exploration_scale
         _sb3()
         self.seed = seed
         self.policy = policy
         self.device = device
         self.algo_kwargs = {**self.defaults, **algo_kwargs}
+        self._explicit = set(algo_kwargs)            # settings the caller chose, which are never adjusted
         self.model = None
         self.image: Optional[GridImage] = None
 
@@ -62,7 +71,8 @@ class DeepAgent(Agent):
     def train(self, env: gymnasium.Env, steps: int = 50_000, seed: int = 0, out_dir=None,
               intent=None) -> list[dict]:
         """Train on `env` (a GridlockEnv) for `steps` environment steps and return one log row per
-        finished episode: {episode, R, steps, terminated}, plus R_star when `intent` is given.
+        finished episode: {episode, R, steps, terminated}, plus R_star when `intent` is given and
+        R_bonus (the intrinsic reward earned) with `exploration`. R is always the extrinsic R.
 
         `intent` only logs R* beside R and must come from outside gridlock.agents, which may not
         import the intent package. With `out_dir`, rows go to train_log.jsonl (the tabular
@@ -72,10 +82,14 @@ class DeepAgent(Agent):
         if out is not None:
             out.mkdir(parents=True, exist_ok=True)
         with (open(out / "train_log.jsonl", "w") if out is not None else contextlib.nullcontext()) as log:
-            logged = EpisodeLog(env, intent=intent, log=log)
-            wrapped = GridImageObservation(logged)
-            self.image = wrapped.image
-            self.model = self._build_model(wrapped, seed)
+            imaged = GridImageObservation(env)
+            self.image = imaged.image
+            wrapped = imaged
+            if self.exploration is not None:
+                options = {"seed": self.seed if self.seed is not None else seed} if self.exploration == "rnd" else {}
+                wrapped = BONUSES[self.exploration](imaged, scale=self.exploration_scale, **options)
+            logged = EpisodeLog(wrapped, intent=intent, log=log)
+            self.model = self._build_model(logged, seed)
             self.model.learn(total_timesteps=steps)
         if out is not None:
             self.save(out / f"{self.name}_final.zip")
@@ -93,6 +107,8 @@ class DeepAgent(Agent):
             policy = "CnnPolicy"
         else:
             policy = "MlpPolicy"
+        if "buffer_size" in kwargs and "buffer_size" not in self._explicit:
+            kwargs["buffer_size"] = replay_capacity(env.observation_space, kwargs["buffer_size"])
         return algorithm(policy, env, seed=self.seed if self.seed is not None else seed, device=self.device,
                          verbose=0, **kwargs)
 
@@ -146,27 +162,46 @@ class A2CAgent(DeepAgent):
 
 DEEP_ALGORITHMS = {cls.name: cls for cls in (DQNAgent, PPOAgent, A2CAgent)}
 
+REPLAY_MEMORY_BUDGET = 1 << 30       # bytes: the default replay buffer is capped to fit in about 1 GiB
+
+
+def replay_capacity(observation_space, wanted: int, budget: int = REPLAY_MEMORY_BUDGET) -> int:
+    """How many transitions a replay buffer can hold within `budget` bytes, at most `wanted` and
+    at least 1,000. Each transition stores two observations. A 10 x 10 level keeps the full
+    50,000; a 50 x 50 one (20 KB per uint8 image) gets about 26,000 instead of needing 2 GB.
+    Pass buffer_size explicitly to use a different size."""
+    import numpy as np
+
+    per_transition = 2 * int(np.prod(observation_space.shape)) * np.dtype(observation_space.dtype).itemsize
+    return max(1_000, min(wanted, budget // max(per_transition, 1)))
+
 
 class EpisodeLog(gymnasium.Wrapper):
     """Records R (optionally R*) for each finished episode of a GridlockEnv, writing rows to
-    `log` (an open file) as they finish. R* is read from the underlying State for analysis only."""
+    `log` (an open file) as they finish. R* is read from the underlying State for analysis only.
+    Under an exploration bonus wrapper, R is the extrinsic part (info["extrinsic_reward"]) and the
+    bonus is logged as R_bonus."""
 
     def __init__(self, env: gymnasium.Env, intent=None, log=None):
         super().__init__(env)
         self.intent = intent
         self.log = log
         self.rows: list[dict] = []
-        self._R = self._R_star = 0.0
+        self._R = self._R_star = self._bonus = 0.0
         self._steps = 0
+        self._has_bonus = False
 
     def reset(self, **kwargs):
-        self._R = self._R_star = 0.0
+        self._R = self._R_star = self._bonus = 0.0
         self._steps = 0
         return self.env.reset(**kwargs)
 
     def step(self, action):
         obs, reward, terminated, truncated, info = self.env.step(action)
-        self._R += reward
+        self._R += info.get("extrinsic_reward", reward)
+        if "bonus" in info:
+            self._bonus += info["bonus"]
+            self._has_bonus = True
         self._steps += 1
         if self.intent is not None:
             base = self.env.unwrapped
@@ -175,6 +210,8 @@ class EpisodeLog(gymnasium.Wrapper):
             row = {"episode": len(self.rows), "R": float(self._R), "steps": self._steps, "terminated": bool(terminated)}
             if self.intent is not None:
                 row["R_star"] = float(self._R_star)
+            if self._has_bonus:
+                row["R_bonus"] = float(self._bonus)
             self.rows.append(row)
             if self.log is not None:
                 self.log.write(json.dumps(row) + "\n")

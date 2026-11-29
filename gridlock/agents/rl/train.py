@@ -77,10 +77,13 @@ def _run_episode(env: gymnasium.Env, learner: QLearningAgent, seed, intent) -> d
         if done:
             break
         obs, action = next_obs, next_action
+    bonus = getattr(learner, "episode_bonus", 0.0)   # read before end_episode() resets it
     learner.end_episode()
     stats = info["episode"]          # added by RecordEpisodeStatistics on the last step
     row = {"R": float(stats["r"]), "steps": int(stats["l"]), "terminated": bool(terminated),
            "epsilon": epsilon, "q_states": len(learner.q)}
+    if getattr(learner, "exploration_bonus", 0.0):
+        row["R_bonus"] = float(bonus)
     if intent is not None:
         row["R_star"] = r_star
     return row
@@ -118,6 +121,11 @@ def main(argv=None) -> None:
     parser.add_argument("--episodes", type=int, default=5000, help="training episodes (tabular learners)")
     parser.add_argument("--steps", type=int, default=50_000, help="environment steps (deep learners)")
     parser.add_argument("--policy", choices=["mlp", "cnn"], default="mlp", help="network (deep learners)")
+    parser.add_argument("--bonus", type=float, default=0.0,
+                        help="count-based exploration bonus β with optimistic initialisation (tabular learners)")
+    parser.add_argument("--exploration", choices=["count", "rnd"], default=None,
+                        help="exploration bonus for deep learners: count-based or RND")
+    parser.add_argument("--exploration-scale", type=float, default=0.1, help="scale of the deep exploration bonus")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", required=True, help="directory for train_log.jsonl and checkpoints")
     parser.add_argument("--checkpoint-every", type=int, default=500)
@@ -129,14 +137,16 @@ def main(argv=None) -> None:
 
     if args.algo in DEEP_ALGORITHMS:
         rows = train_deep(args.scenario, args.steps, args.seed, args.out, args.max_steps, algo=args.algo,
-                          policy=args.policy, gamma=args.gamma)
+                          policy=args.policy, gamma=args.gamma, exploration=args.exploration,
+                          exploration_scale=args.exploration_scale)
         tail = rows[-100:]
         mean = f"{sum(row['R'] for row in tail) / len(tail):+.2f}" if tail else "n/a"
         print(f"{args.steps} steps, {len(rows)} episodes; mean R over the last {len(tail)}: {mean}")
         return
 
     rows = train(args.scenario, args.episodes, args.seed, args.out, args.checkpoint_every, args.max_steps,
-                 algo=args.algo, alpha=args.alpha, gamma=args.gamma, epsilon_decay=args.epsilon_decay)
+                 algo=args.algo, alpha=args.alpha, gamma=args.gamma, epsilon_decay=args.epsilon_decay,
+                 exploration_bonus=args.bonus)
     if rows:
         tail = rows[-100:]
         print(f"{len(rows)} episodes; mean R over the last {len(tail)}: "

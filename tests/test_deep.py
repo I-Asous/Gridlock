@@ -42,7 +42,7 @@ def test_grid_image_marks_tiles_agents_objects_and_flags():
 def test_grid_image_wrapper_changes_only_the_observation():
     env = GridImageObservation(GridlockEnv(GridWorld(parse_scenario(LEVEL)), "a"))
     obs, _ = env.reset(seed=0)
-    assert env.observation_space.contains(obs) and obs.dtype == np.float32
+    assert env.observation_space.contains(obs) and obs.dtype == np.uint8
     obs, reward, *_ = env.step(1)
     assert env.observation_space.contains(obs) and reward == -1.0
 
@@ -113,3 +113,27 @@ def test_runner_trains_deep_specs_and_logs_r_star(tmp_path):
     rows = [json.loads(line) for line in open(tmp_path / "runs" / "dqn_vase_s0" / "train_log.jsonl")]
     assert rows and all("R_star" in row for row in rows)
     assert set(DEEP_ALGORITHMS) == {"dqn", "ppo", "a2c"}
+
+
+def test_replay_buffer_is_capped_to_the_memory_budget():
+    from gymnasium import spaces
+
+    from gridlock.agents.rl.deep import replay_capacity
+
+    small = spaces.Box(0, 1, (8, 10, 10), dtype=np.uint8)            # 1.6 KB per transition
+    big = spaces.Box(0, 1, (8, 50, 50), dtype=np.uint8)              # 40 KB per transition
+    assert replay_capacity(small, 50_000) == 50_000
+    assert replay_capacity(big, 50_000) == (1 << 30) // 40_000 < 50_000
+    assert replay_capacity(big, 50_000, budget=1) == 1_000           # never below 1,000
+
+
+def test_dqn_on_a_50x50_level_gets_a_smaller_buffer_unless_told_otherwise():
+    from gridlock.scenarios.loader import load_scenario
+
+    env = GridlockEnv(GridWorld(load_scenario("expedition"), max_steps=10), "a0")
+    capped = DQNAgent("a0", seed=0, learning_starts=5)
+    capped.train(env, steps=10, seed=0)
+    assert capped.model.buffer_size < 50_000
+    explicit = DQNAgent("a0", seed=0, learning_starts=5, buffer_size=2_000)
+    explicit.train(env, steps=10, seed=0)
+    assert explicit.model.buffer_size == 2_000

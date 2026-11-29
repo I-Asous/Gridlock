@@ -73,6 +73,9 @@ python -m gridlock.agents.rl.train SCENARIO [--algo q|sarsa|dqn|ppo|a2c] --out D
 | `--episodes`         | `5000`   | Training episodes (tabular learners)                                                                                                             |
 | `--steps`            | `50000`  | Training environment steps (deep learners)                                                                                                       |
 | `--policy`           | `mlp`    | Deep learners' network: `mlp`, or `cnn` for the convolutional `GridCNN`                                                                    |
+| `--bonus`            | `0`      | Tabular learners: count-based exploration bonus β, with optimistic initialisation; `0` turns it off                                        |
+| `--exploration`      | none     | Deep learners: exploration bonus, `count` or `rnd` (Random Network Distillation)                                                           |
+| `--exploration-scale`| `0.1`    | Deep learners: scale of that bonus                                                                                                          |
 | `--seed`             | `0`      | Seeds the environment, the learner and the random opponents                                                                                      |
 | `--checkpoint-every` | `500`    | Save a checkpoint every N episodes                                                                                                               |
 | `--max-steps`        | `100`    | Episode time limit                                                                                                                               |
@@ -92,7 +95,7 @@ python -m gridlock.agents.rl.train vase --algo dqn   --steps 50000    --seed 0 -
 
 The learner controls the scenario's first agent (by sorted id). Every other agent acts at random. Each run writes these files to `--out`:
 
-- `train_log.jsonl`: one row per episode, with fields `episode`, `R`, `steps`, `terminated`, `epsilon` and `q_states`
+- `train_log.jsonl`: one row per episode, with fields `episode`, `R`, `steps`, `terminated`, `epsilon` and `q_states`. With an exploration bonus (`--bonus`, `--exploration`) there is also `R_bonus`, the intrinsic reward earned that episode. `R` never includes it
 - `<algo>_ep<N>.pkl`: a checkpoint every `--checkpoint-every` episodes
 - `<algo>_final.pkl`: the final checkpoint
 
@@ -158,6 +161,7 @@ python -m gridlock.eval.runner experiments/planners.yaml runs/planners/results.j
 python -m gridlock.eval.runner experiments/all_levels.yaml runs/all_levels/results.jsonl
 python -m gridlock.eval.runner experiments/deep_vs_tabular.yaml runs/deep_vs_tabular/results.jsonl   # deep vs tabular, ~20 min
 python -m gridlock.eval.runner experiments/multi_agent.yaml runs/multi_agent/results.jsonl         # two agents on commons, ~2 min
+python -m gridlock.eval.runner experiments/exploration.yaml runs/exploration/results.jsonl         # exploration bonuses, ~45 min
 python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour
 ```
 

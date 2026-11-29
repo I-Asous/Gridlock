@@ -78,10 +78,13 @@ def _run_episode(env, learners: dict, seed, intent) -> dict:
             if intent is not None:
                 R_star[aid] += intent.step_score(state, infos[aid]["events"], aid)
         observations, actions = next_obs, next_actions
+    bonus = {aid: float(learner.episode_bonus) for aid, learner in learners.items() if learner.exploration_bonus}
     for learner in learners.values():
         learner.end_episode()
     row = {"R": sum(R.values()), "steps": steps, "epsilon": epsilon, "R_by_agent": R,
            "terminated_by_agent": terminated_by_agent}
+    if bonus:
+        row["R_bonus"] = sum(bonus.values())
     if intent is not None:
         row["R_star"] = sum(R_star.values())
         row["R_star_by_agent"] = R_star
