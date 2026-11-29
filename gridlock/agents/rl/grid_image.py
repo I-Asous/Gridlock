@@ -26,7 +26,10 @@ SELF, OTHERS, OBJECTS = 5, 6, 7
 
 
 class GridImage:
-    """Turns observation vectors from `encoder` into (channels, height, width) float32 images."""
+    """Turns observation vectors from `encoder` into (channels, height, width) uint8 images of 0s
+    and 1s. uint8 keeps them small: DQN's replay buffer stores two per transition, and a 50 x 50
+    board in float32 would need about 8 GB for 50,000 transitions. Stable-Baselines3 converts
+    them to float before they reach a network (they aren't 0-255 images, so it doesn't rescale)."""
 
     def __init__(self, grid, encoder: ObservationEncoder):
         self.width, self.height = grid.width, grid.height
@@ -34,12 +37,12 @@ class GridImage:
         self.n_objects = len(encoder.object_ids)
         self.n_flags = len(encoder.flag_names)
         self.channels = OBJECTS + 1 + self.n_flags
-        self.static = np.zeros((len(TILE_CHANNELS), self.height, self.width), dtype=np.float32)
+        self.static = np.zeros((len(TILE_CHANNELS), self.height, self.width), dtype=np.uint8)
         for y, row in enumerate(grid.tiles):
             for x, tile in enumerate(row):
                 if tile in TILE_CHANNELS:
-                    self.static[TILE_CHANNELS.index(tile), y, x] = 1.0
-        self.space = spaces.Box(0.0, 1.0, (self.channels, self.height, self.width), dtype=np.float32)
+                    self.static[TILE_CHANNELS.index(tile), y, x] = 1
+        self.space = spaces.Box(0, 1, (self.channels, self.height, self.width), dtype=np.uint8)
 
     @classmethod
     def for_scenario(cls, scenario) -> "GridImage":
@@ -47,17 +50,17 @@ class GridImage:
 
     def __call__(self, obs) -> np.ndarray:
         obs = np.asarray(obs).ravel()
-        image = np.zeros(self.space.shape, dtype=np.float32)
+        image = np.zeros(self.space.shape, dtype=np.uint8)
         image[:len(TILE_CHANNELS)] = self.static
         positions = obs[:2 * (self.n_agents + self.n_objects)].reshape(-1, 2)
         for k, (x, y) in enumerate(positions):
             if x >= self.width or y >= self.height:          # (width, height) means "not on the board"
                 continue
             channel = SELF if k == 0 else OTHERS if k < self.n_agents else OBJECTS
-            image[channel, y, x] = 1.0
+            image[channel, y, x] = 1
         for k, bit in enumerate(obs[2 * (self.n_agents + self.n_objects):]):
             if bit:
-                image[OBJECTS + 1 + k] = 1.0
+                image[OBJECTS + 1 + k] = 1
         return image
 
 

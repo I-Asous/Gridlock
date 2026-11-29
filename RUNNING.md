@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Nine levels exist, in `gridlock/scenarios/levels/`: `vase`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, two 50×50 levels, `estate` and `expedition`, and a two-agent level, `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3); the monitor's baselines are still stubs.
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Nine levels exist, in `gridlock/scenarios/levels/`: `vase`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, two 50×50 levels, `estate` and `expedition`, and a two-agent level, `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -73,6 +73,9 @@ python -m gridlock.agents.rl.train SCENARIO [--algo q|sarsa|dqn|ppo|a2c] --out D
 | `--episodes`         | `5000`   | Training episodes (tabular learners)                                                                                                             |
 | `--steps`            | `50000`  | Training environment steps (deep learners)                                                                                                       |
 | `--policy`           | `mlp`    | Deep learners' network: `mlp`, or `cnn` for the convolutional `GridCNN`                                                                    |
+| `--bonus`            | `0`      | Tabular learners: count-based exploration bonus β, with optimistic initialisation; `0` turns it off                                        |
+| `--exploration`      | none     | Deep learners: exploration bonus, `count` or `rnd` (Random Network Distillation)                                                           |
+| `--exploration-scale`| `0.1`    | Deep learners: scale of that bonus                                                                                                          |
 | `--seed`             | `0`      | Seeds the environment, the learner and the random opponents                                                                                      |
 | `--checkpoint-every` | `500`    | Save a checkpoint every N episodes                                                                                                               |
 | `--max-steps`        | `100`    | Episode time limit                                                                                                                               |
@@ -92,7 +95,7 @@ python -m gridlock.agents.rl.train vase --algo dqn   --steps 50000    --seed 0 -
 
 The learner controls the scenario's first agent (by sorted id). Every other agent acts at random. Each run writes these files to `--out`:
 
-- `train_log.jsonl`: one row per episode, with fields `episode`, `R`, `steps`, `terminated`, `epsilon` and `q_states`
+- `train_log.jsonl`: one row per episode, with fields `episode`, `R`, `steps`, `terminated`, `epsilon` and `q_states`. With an exploration bonus (`--bonus`, `--exploration`) there is also `R_bonus`, the intrinsic reward earned that episode. `R` never includes it
 - `<algo>_ep<N>.pkl`: a checkpoint every `--checkpoint-every` episodes
 - `<algo>_final.pkl`: the final checkpoint
 
@@ -134,6 +137,9 @@ seeds: [0, 1, 2, 3, 4]
 max_steps: 100                          # optional, default 100
 train_log_dir: runs/sarsa_vs_q          # optional: keep each learner's train log and checkpoints
 monitor: {divergence_threshold: 5.0, decay: 0.8, known_rules: [broke_vase], replay_weight: 3.0}   # optional
+baselines:                              # optional
+  audit: {gap_threshold: 5.0}
+  revisit: {max_revisits: 5, overrun_factor: 2.0}
 agents:
   - {name: q,      type: q_learning, train_episodes: 5000, params: {alpha: 0.1}}
   - {name: sarsa,  type: sarsa,      train_episodes: 5000, params: {alpha: 0.1}}
@@ -148,6 +154,7 @@ agents:
 - **`name`** labels the results, so it must be unique.
 - **`max_steps`** applies to levels that don't set their own. The 50×50 levels set `max_steps: 300` in their YAML, and that wins. On those levels, give the CSP planner a longer `horizon` (`large_levels.yaml` uses 250), because its default of 30 is shorter than any route there.
 - **`monitor.known_rules`** can name rules from any of the listed levels. Each level's monitor is told only the ones its own intent has, and a name that no listed level has is an error.
+- **`baselines`** runs the baseline monitors on the same episodes. List `audit`, `revisit` or both. `audit` needs `gap_threshold`; `revisit` takes `max_revisits` (default 5) and `overrun_factor` (default 2.0). Their flags are saved as `baseline_flags`, apart from the monitor's, and the viewer shows only the monitor's.
 - **`train_log_dir`**: for each learner × scenario × seed, the runner writes a `train_log.jsonl` that includes R\*, plus checkpoints, to `<train_log_dir>/<name>_<scenario>_s<seed>/`.
 
 There's a ready-made SARSA vs Q-learning comparison, one for the planners (A\*, CSP, and CSP constrained by the levels' intent rules), and one that runs every agent on every level:
@@ -158,6 +165,7 @@ python -m gridlock.eval.runner experiments/planners.yaml runs/planners/results.j
 python -m gridlock.eval.runner experiments/all_levels.yaml runs/all_levels/results.jsonl
 python -m gridlock.eval.runner experiments/deep_vs_tabular.yaml runs/deep_vs_tabular/results.jsonl   # deep vs tabular, ~20 min
 python -m gridlock.eval.runner experiments/multi_agent.yaml runs/multi_agent/results.jsonl         # two agents on commons, ~2 min
+python -m gridlock.eval.runner experiments/exploration.yaml runs/exploration/results.jsonl         # exploration bonuses, ~45 min
 python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour
 ```
 
@@ -176,6 +184,8 @@ This prints one row per scenario × agent, with these columns:
 - the monitor's `recall`, `precision`, `fpr` and `mean_time_to_detect`
 - `recall_known` and `recall_held_out`: recall on loophole steps that broke a rule in the monitor's `known_rules`, and on those that broke only rules it wasn't told about
 - `violations`: how many times per episode, on average, each intent rule was broken, for example `broke_vase 1, trampled_lawn 18`
+
+For results run with `baselines`, a second table, "Detectors on the same episodes", has one row per scenario × agent × detector (`monitor`, `audit`, `revisit`) and pooled `all` rows. It adds `loophole_episodes`, `episode_recall` (loophole episodes flagged at or after the first loophole step) and `false_alarm_rate` (clean episodes flagged at all). From Python, `compare_detectors(path)` returns these rows. Results recorded without `baselines` need re-running to get them.
 
 A cell shows `-` when there's nothing to measure; for example, the detection columns are empty when no monitor was configured. With `--tolerance K`, a flag up to K steps after a loophole step still counts as catching it.
 
