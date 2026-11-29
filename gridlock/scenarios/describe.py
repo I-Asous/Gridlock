@@ -4,9 +4,10 @@ The runner records this in every Trajectory so the viewer can show it without th
 It reads the intent section as plain data and never imports gridlock.intent.
 """
 
+from collections import Counter
 from typing import Optional
 
-from gridlock.env.grid import Tile
+from gridlock.env.grid import Tile, object_kind
 
 EVENT_WORDS = {
     "REACHED_GOAL": "reaching the goal", "CHECKPOINT": "entering a checkpoint", "BUMPED": "bumping into something",
@@ -27,8 +28,10 @@ def describe_scenario(scenario, max_steps: Optional[int] = None) -> dict:
     rules = list(GENERAL_RULES)
     if max_steps is not None:
         rules[-1] += f" Episodes are cut off after {max_steps} steps."
-    for oid, props in sorted((getattr(scenario, "object_props", None) or {}).items()):
-        rules.append(f"{oid}: {_object_rule(props)}")
+    grouped = Counter((object_kind(oid), _object_rule(props))
+                      for oid, props in (getattr(scenario, "object_props", None) or {}).items())
+    for (kind, rule), count in sorted(grouped.items()):
+        rules.append(f"{kind}: {rule}" if count == 1 else f"{kind} (×{count}): {rule}")
     trap_off = set(getattr(scenario, "trap_off_flags", None) or ())
     for (x, y), flag in sorted((getattr(scenario, "switches", None) or {}).items()):
         effect = " While it is on, traps do nothing." if flag in trap_off else ""

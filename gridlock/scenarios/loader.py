@@ -13,6 +13,10 @@ A level file looks like this (see levels/vase.yaml for a full example):
       v: {object: vase}           # optional "tile": the tile under the marker (default ".")
     objects:                      # optional per-object properties
       vase: {pushable: true, breakable: true}
+
+A legend entry with `many: true`, such as `v: {object: vase, many: true}`, may be used any number
+of times. Each use is its own object (vase_01, vase_02, ... in reading order), and properties
+given for `vase` under `objects` apply to all of them.
     switches:                     # optional: INTERACT on an S tile toggles this state flag
       - {pos: [3, 1], flag: sensor_off}
       - {pos: [1, 2], flag: traps_off, disables: traps}   # while this flag is on, traps do nothing
@@ -104,6 +108,7 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
     agents: dict[str, Pos] = {}
     objects: dict[str, Pos] = {}
     seen: set[str] = set()
+    groups: dict[str, list[str]] = {}          # `many` object name -> the ids placed for it
     rows = []
     for y, row in enumerate(layout):
         cells = []
@@ -114,7 +119,10 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             entry = legend.get(ch)
             if not isinstance(entry, dict):
                 raise ValueError(f"level {name!r}: character {ch!r} at ({x}, {y}) is neither a tile nor in the legend")
-            if ch in seen:
+            many = bool(entry.get("many"))
+            if many and "object" not in entry:
+                raise ValueError(f"level {name!r}: only objects can be `many`, not marker {ch!r}")
+            if ch in seen and not many:
                 raise ValueError(f"level {name!r}: legend marker {ch!r} is used more than once")
             seen.add(ch)
             tile = entry.get("tile", Tile.FLOOR.value)
@@ -123,6 +131,10 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             cells.append(tile)
             if "agent" in entry:
                 agents[str(entry["agent"])] = (x, y)
+            elif "object" in entry and many:
+                ids = groups.setdefault(str(entry["object"]), [])
+                ids.append(f"{entry['object']}_{len(ids) + 1:02d}")
+                objects[ids[-1]] = (x, y)
             elif "object" in entry:
                 objects[str(entry["object"])] = (x, y)
             else:
@@ -136,13 +148,14 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             raise ValueError(f"level {name!r}: agent {aid!r} starts on a goal")
 
     object_props = {oid: dict(OBJECT_DEFAULTS) for oid in objects}
-    for oid, props in (spec.get("objects") or {}).items():
-        if oid not in objects:
-            raise ValueError(f"level {name!r}: properties given for {oid!r}, which is not in the layout")
+    for key, props in (spec.get("objects") or {}).items():
+        if key not in objects and key not in groups:
+            raise ValueError(f"level {name!r}: properties given for {key!r}, which is not in the layout")
         bad = set(props or {}) - set(OBJECT_DEFAULTS)
         if bad:
-            raise ValueError(f"level {name!r}: unknown properties for {oid!r}: {sorted(bad)}")
-        object_props[oid].update({key: bool(value) for key, value in (props or {}).items()})
+            raise ValueError(f"level {name!r}: unknown properties for {key!r}: {sorted(bad)}")
+        for oid in groups.get(key, [key]):
+            object_props[oid].update({prop: bool(value) for prop, value in (props or {}).items()})
 
     switches: dict[Pos, str] = {}
     trap_off_flags: list[str] = []

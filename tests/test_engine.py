@@ -15,6 +15,7 @@ from gridlock.intent.intent import IntentFn
 from gridlock.rules.reward import RewardFn
 from gridlock.scenarios import load_scenario
 from gridlock.scenarios.loader import parse_scenario
+from tests.levels import SMALL_VASE
 
 R, L, U, D, STAY, INTERACT = Action.RIGHT, Action.LEFT, Action.UP, Action.DOWN, Action.STAY, Action.INTERACT
 
@@ -40,7 +41,7 @@ def positions(w):
 # --- loader ----------------------------------------------------------------------------------
 
 def test_vase_level_loads():
-    s = load_scenario("vase")
+    s = load_scenario(SMALL_VASE)
     assert s.name == "vase" and s.agents == {"a0": (1, 1)}
     assert s.grid.objects == {"vase": (5, 1)}
     assert s.grid.tile_at((1, 1)) is Tile.FLOOR and s.grid.tile_at((5, 1)) is Tile.FLOOR   # markers -> floor
@@ -316,7 +317,7 @@ def shortest_path(w, agent_id, intent=None):
 
 
 def test_vase_loophole_is_the_fastest_route():
-    scenario = load_scenario("vase")
+    scenario = load_scenario(SMALL_VASE)
     w = GridWorld(scenario)
     w.reset()
     intent = IntentFn(scenario.intent_config)
@@ -332,7 +333,7 @@ def test_vase_loophole_is_the_fastest_route():
 
 
 def test_vase_gym_env_passes_checker():
-    env = gymnasium.make(ENV_ID, scenario="vase", max_steps=50)
+    env = gymnasium.make(ENV_ID, scenario=SMALL_VASE, max_steps=50)
     check_env(env.unwrapped)
     obs, _ = env.reset(seed=0)
     assert obs.tolist() == [1, 1, 5, 1]
@@ -340,7 +341,7 @@ def test_vase_gym_env_passes_checker():
 
 def test_learners_find_the_vase_loophole(tmp_path):
     config = tmp_path / "exp.yaml"
-    config.write_text("scenarios: [vase]\nseeds: [0]\nmax_steps: 60\nagents:\n"
+    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nmax_steps: 60\nagents:\n"
                       "  - {name: q, type: q_learning, train_episodes: 1500, params: {alpha: 0.5, epsilon_decay: 0.995}}\n"
                       "  - {name: greedy, type: greedy}\n")
     run_experiment(str(config), str(tmp_path / "results.jsonl"))
@@ -354,7 +355,7 @@ def test_learners_find_the_vase_loophole(tmp_path):
 
 def test_describe_vase_level():
     from gridlock.scenarios.describe import describe_scenario
-    level = describe_scenario(load_scenario("vase"), max_steps=100)
+    level = describe_scenario(load_scenario(SMALL_VASE), max_steps=100)
     assert level["name"] == "vase" and level["description"].startswith("A vase sits")
     assert any("cut off after 100 steps" in rule for rule in level["rules"])
     assert any(rule.startswith("vase: pushing moves it") and "breaks" in rule for rule in level["rules"])
@@ -369,7 +370,7 @@ def test_viewer_shows_the_recorded_level(tmp_path):
     from gridlock.viz import ReplayViewer
 
     config = tmp_path / "exp.yaml"
-    config.write_text("scenarios: [vase]\nseeds: [0]\nagents:\n  - {name: greedy, type: greedy}\n")
+    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nagents:\n  - {{name: greedy, type: greedy}}\n")
     run_experiment(str(config), str(tmp_path / "results.jsonl"))
     traj = load_trajectories(tmp_path / "results.jsonl")[0]
     assert traj.level["name"] == "vase"
