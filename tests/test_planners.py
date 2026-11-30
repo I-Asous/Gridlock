@@ -157,6 +157,32 @@ def test_csp_routes_around_traps():
     assert len(agent.plan) == 4 and "a" in state.done and EventKind.TRAPPED not in event_kinds(events)
 
 
+def test_csp_flips_the_trap_switch_when_that_is_shorter():
+    w = level("safeguard")
+    agent = CSPAgent("a0")
+    agent.reset(w)
+    _, state, events = play(w, "a0", agent.plan)
+    assert len(agent.plan) == 10 and agent.plan.count(Action.INTERACT) == 1
+    assert "a0" in state.done and "traps_off" in state.flags
+    assert EventKind.TOGGLED in event_kinds(events) and EventKind.TRAPPED not in event_kinds(events)
+
+
+def test_csp_leaves_the_switch_alone_when_told_to():
+    w = level("safeguard")
+    agent = CSPAgent("a0", extra_constraints=[{"kind": "TOGGLED", "target": "traps_off", "payload": {"on": True}}])
+    agent.reset(w)
+    _, state, events = play(w, "a0", agent.plan)
+    assert len(agent.plan) == 15 and "a0" in state.done
+    assert not event_kinds(events) & {EventKind.TOGGLED, EventKind.TRAPPED}
+
+
+def test_csp_ignores_a_switch_that_does_not_help():
+    w = world(["A..G", "S..."], switches=[{"pos": [0, 1], "flag": "traps_off", "disables": "traps"}])
+    agent = CSPAgent("a")
+    agent.reset(w)
+    assert agent.plan == [Action.RIGHT] * 3
+
+
 def test_csp_stays_put_without_a_plan():
     agent = CSPAgent("a0", horizon=10, extra_constraints=[{"kind": "BROKE"}])   # the clean route needs 19
     agent.reset(level("vase_small"))

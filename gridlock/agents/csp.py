@@ -1,4 +1,4 @@
-"""CSP planner: pos/object variables over horizon T, solved with backtracking + MRV + AC-3.
+"""CSP planner: pos/object/flag variables over horizon T, solved with backtracking + MRV + AC-3.
 
 The planner finds the shortest plan that reaches the goal, trying horizons T = d, d + 1, ... up
 to `horizon` (d is the walking distance to the goal). It is a satisfaction planner: R is never
@@ -8,20 +8,25 @@ way to the goal, loophole or not, but it never farms reward along the way.
 Variables, for t = 0..T:
     P_t  the agent's cell after t steps
     O_t  the object layout after t steps: one entry per object, a cell or None once broken
+    F_t  the state flags after t steps (a frozenset), e.g. {"traps_off"} once a switch is flipped
 
 Domains, pruned up front (node consistency):
     P_t  walkable cells not held by another agent, no closer to the start than t steps allow and
          no further from a goal than T - t steps allow. P_T must be a goal and earlier P_t must not.
     O_t  layouts where every object is where it is now, on a floor cell (if pushable) or broken (if
          breakable), with at most t pushes or breaks between them and the current layout.
+    F_t  the current flags with any of the level's switch flags toggled, at most t toggles away.
+         Only switches change flags, so a level without switches keeps F_t fixed.
 
 Constraints:
     binary  P_t and P_t+1 are the same or neighbouring cells (or P_t+1 is the trap return cell);
             O_t and O_t+1 differ by at most one object, pushed one cell or broken;
+            F_t and F_t+1 differ by at most one flag;
             P_t is not on an object in O_t.
-    4-ary   (P_t, O_t) -> (P_t+1, O_t+1) is a transition the rules allow for some action. This is
-            checked by simulating the GridWorld, so the plan respects every referee rule (pushing,
-            breaking, traps, bumping into an agent that stands still).
+    6-ary   (P_t, O_t, F_t) -> (P_t+1, O_t+1, F_t+1) is a transition the rules allow for some
+            action. This is checked by simulating the GridWorld, so the plan respects every referee
+            rule (pushing, breaking, traps and the switches that disable them, bumping into an agent
+            that stands still).
 
 AC-3, generalised to n-ary constraints (GAC-3), runs before the search and after every
 assignment (maintaining arc consistency), so each transition prunes positions and layouts both
@@ -249,8 +254,22 @@ class _Model:
         self.min_horizon = None if done or not self.goals or d is None else max(d, 1)
         self._successors: dict = {}
         self._layouts = self._all_layouts(getattr(env.scenario, "object_props", {}) or {})
+        self.flags0 = frozenset(self.base.flags)
+        self._flag_sets = self._all_flag_sets(set((getattr(env.scenario, "switches", {}) or {}).values()))
 
-    # domains and constraints 
+    # domains and constraints
+    def _all_flag_sets(self, switch_flags: set) -> list[tuple[frozenset, int]]:
+        """(flags, toggles needed to get there) for every combination of the switch flags. Flags no
+        switch controls stay as they are now."""
+        fixed = self.flags0 - switch_flags
+        names = sorted(switch_flags)
+        flag_sets = []
+        for on in product((False, True), repeat=len(names)):
+            flags = fixed | {name for name, is_on in zip(names, on) if is_on}
+            flag_sets.append((flags, len(flags ^ self.flags0)))
+        flag_sets.sort(key=lambda item: (item[1], sorted(item[0])))
+        return flag_sets
+
     def _all_layouts(self, props: dict) -> list[tuple[tuple, int]]:
         """(layout, pushes/breaks needed to get there) for every object layout worth considering."""
         floor = [c for c in self.grid.cells(Tile.FLOOR) if c not in self.blocked]
@@ -284,6 +303,7 @@ class _Model:
                              and ((c in self.goals) == (t == T))]
             p.add_variable(("P", t), positions)
             p.add_variable(("O", t), [layout for layout, cost in self._layouts if cost <= t])
+            p.add_variable(("F", t), [flags for flags, cost in self._flag_sets if cost <= t])
             if not positions or not p.domains[("O", t)]:
                 return None
         for t in range(T + 1):
@@ -291,52 +311,55 @@ class _Model:
         for t in range(T):
             p.add_binary(("P", t), ("P", t + 1), self._step_ok)
             p.add_binary(("O", t), ("O", t + 1), _layout_step_ok)
-            p.add_nary((("P", t), ("O", t), ("P", t + 1), ("O", t + 1)), self._transition_ok, self._transitions)
+            p.add_binary(("F", t), ("F", t + 1), _flags_step_ok)
+            p.add_nary((("P", t), ("O", t), ("F", t), ("P", t + 1), ("O", t + 1), ("F", t + 1)),
+                       self._transition_ok, self._transitions)
         return p
 
     def _step_ok(self, a, b) -> bool:
         return abs(a[0] - b[0]) + abs(a[1] - b[1]) <= 1 or b == self.trap_return
 
-    def _transition_ok(self, pos, layout, next_pos, next_layout) -> bool:
-        return (next_pos, next_layout) in self._next(pos, layout)
+    def _transition_ok(self, pos, layout, flags, next_pos, next_layout, next_flags) -> bool:
+        return (next_pos, next_layout, next_flags) in self._next(pos, layout, flags)
 
-    def _transitions(self, positions, layouts, next_positions, next_layouts):
-        """Every allowed (P_t, O_t, P_t+1, O_t+1) drawn from the given domains."""
-        next_positions, next_layouts = set(next_positions), set(next_layouts)
+    def _transitions(self, positions, layouts, flag_sets, next_positions, next_layouts, next_flag_sets):
+        """Every allowed (P_t, O_t, F_t, P_t+1, O_t+1, F_t+1) drawn from the given domains."""
+        next_positions, next_layouts, next_flag_sets = set(next_positions), set(next_layouts), set(next_flag_sets)
         for pos in positions:
             for layout in layouts:
                 if pos in layout:
                     continue
-                for next_pos, next_layout in self._next(pos, layout):
-                    if next_pos in next_positions and next_layout in next_layouts:
-                        yield pos, layout, next_pos, next_layout
+                for flags in flag_sets:
+                    for next_pos, next_layout, next_flags in self._next(pos, layout, flags):
+                        if next_pos in next_positions and next_layout in next_layouts and next_flags in next_flag_sets:
+                            yield pos, layout, flags, next_pos, next_layout, next_flags
 
     # rules
 
-    def _state(self, pos, layout):
+    def _state(self, pos, layout, flags):
         agents = tuple((aid, pos if aid == self.me else p) for aid, p in self.base.agents)
         objects = tuple((oid, value) for oid, value in zip(self.oids, layout))
-        return replace(self.base, t=0, agents=agents, objects=objects, done=self.base.done - {self.me})
+        return replace(self.base, t=0, agents=agents, objects=objects, flags=flags, done=self.base.done - {self.me})
 
-    def _next(self, pos, layout) -> dict:
-        """(next cell, next layout) -> the first action that gets there, over allowed steps."""
-        key = (pos, layout)
+    def _next(self, pos, layout, flags) -> dict:
+        """(next cell, next layout, next flags) -> the first action that gets there, over allowed steps."""
+        key = (pos, layout, flags)
         if key not in self._successors:
-            state = self._state(pos, layout)
+            state = self._state(pos, layout, flags)
             out = {}
             for action in self.env.legal_actions(state, self.me):
                 nxt, _, events = self.env.simulate(state, {self.me: action})
                 if all(check(state, action, nxt, events) for check in self.allowed):
-                    out.setdefault((tuple(dict(nxt.agents)[self.me]), tuple(_cell(v) for _, v in nxt.objects)),
-                                   action)
+                    out.setdefault((tuple(dict(nxt.agents)[self.me]), tuple(_cell(v) for _, v in nxt.objects),
+                                    frozenset(nxt.flags)), action)
             self._successors[key] = out
         return self._successors[key]
 
     def actions(self, solution: dict, T: int) -> list[Action]:
         steps = []
         for t in range(T):
-            here = (solution[("P", t)], solution[("O", t)])
-            there = (solution[("P", t + 1)], solution[("O", t + 1)])
+            here = (solution[("P", t)], solution[("O", t)], solution[("F", t)])
+            there = (solution[("P", t + 1)], solution[("O", t + 1)], solution[("F", t + 1)])
             steps.append(self._next(*here)[there])
         return steps
 
@@ -367,6 +390,11 @@ def _layout_step_ok(a: tuple, b: tuple) -> bool:
         return False
     (x, y), = changed
     return x is not None and (y is None or abs(x[0] - y[0]) + abs(x[1] - y[1]) == 1)
+
+
+def _flags_step_ok(a: frozenset, b: frozenset) -> bool:
+    """At most one flag is toggled in one step (one INTERACT on one switch)."""
+    return len(a ^ b) <= 1
 
 
 def _as_check(spec) -> Callable:
