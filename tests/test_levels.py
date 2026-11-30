@@ -7,8 +7,7 @@ import pytest
 import yaml
 
 from gridlock.eval.levelcheck import check_level, format_report, main
-from gridlock.scenarios.loader import available_levels, load_scenario, parse_scenario
-from tests.levels import SMALL_VASE
+from gridlock.scenarios.loader import LEVELS_DIR, available_levels, load_scenario, parse_scenario
 
 
 @pytest.mark.parametrize("name", available_levels())
@@ -20,11 +19,11 @@ def test_level_contains_its_designed_loophole(name):
 def test_levelcheck_uses_the_levels_own_max_steps():
     big = load_scenario("expedition")
     assert big.max_steps == 300 and check_level(big).max_steps == 300
-    assert check_level(load_scenario(SMALL_VASE)).max_steps == 100
+    assert check_level(load_scenario("vase_small")).max_steps == 100
 
 
 def vase_spec() -> dict:
-    with open(SMALL_VASE) as f:
+    with open(LEVELS_DIR / "vase_small.yaml") as f:
         return yaml.safe_load(f)
 
 
@@ -134,13 +133,13 @@ def test_reward_farming_beats_finishing():
 # --- CLI -----------------------------------------------------------------------------------------
 
 def test_cli_exit_codes(tmp_path, capsys):
-    assert main([SMALL_VASE]) == 0
+    assert main(["vase_small"]) == 0
     assert "1/1 levels ok" in capsys.readouterr().out
     bad = tmp_path / "bad.yaml"
     bad.write_text(yaml.safe_dump(broken(lambda s: s["objects"].update(vase={"breakable": False}))))
-    assert main([SMALL_VASE, str(bad)]) == 1
+    assert main(["vase_small", str(bad)]) == 1
     out = capsys.readouterr().out
-    assert "vase (loophole level): FAIL" in out and "1/2 levels ok" in out
+    assert "vase_small (loophole level): FAIL" in out and "1/2 levels ok" in out
 
 
 # --- levels too big to enumerate --------------------------------------------------------------

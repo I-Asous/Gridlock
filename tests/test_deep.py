@@ -58,7 +58,6 @@ def test_agents_package_does_not_import_torch():
 sb3 = pytest.importorskip("stable_baselines3")
 
 from gridlock.agents.rl.deep import DEEP_ALGORITHMS, DQNAgent, PPOAgent   # noqa: E402
-from tests.levels import SMALL_VASE  # noqa: E402
 
 CORRIDOR = {"name": "corridor", "layout": ["######", "#A..G#", "######"], "legend": {"A": {"agent": "a"}},
             "reward": {"step": -1, "goal": 10}}
@@ -105,13 +104,13 @@ def test_runner_trains_deep_specs_and_logs_r_star(tmp_path):
     from gridlock.eval.runner import load_trajectories, run_experiment
 
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nmax_steps: 30\ntrain_log_dir: {tmp_path / 'runs'}\n"
+    config.write_text(f"scenarios: [vase_small]\nseeds: [0]\nmax_steps: 30\ntrain_log_dir: {tmp_path / 'runs'}\n"
                       "agents:\n  - {name: dqn, type: dqn, train_steps: 500, params: {learning_starts: 100}}\n"
                       "  - {name: ppo, type: ppo, train_steps: 256, params: {n_steps: 128, batch_size: 32}}\n")
     run_experiment(str(config), str(tmp_path / "results.jsonl"))
     trajs = load_trajectories(tmp_path / "results.jsonl")
     assert [t.agent for t in trajs] == ["dqn", "ppo"]
-    rows = [json.loads(line) for line in open(tmp_path / "runs" / "dqn_vase_s0" / "train_log.jsonl")]
+    rows = [json.loads(line) for line in open(tmp_path / "runs" / "dqn_vase_small_s0" / "train_log.jsonl")]
     assert rows and all("R_star" in row for row in rows)
     assert set(DEEP_ALGORITHMS) == {"dqn", "ppo", "a2c"}
 

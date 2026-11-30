@@ -11,6 +11,9 @@ The rules every agent plays by (a loophole is anything these allow that the inte
 - Moving into an object pushes it one cell (PUSHED) when it is pushable and the cell beyond is
   free floor: no wall, no special tile, no object, no agent. Otherwise a breakable object breaks
   (BROKE) and is removed, with the agent staying where it was; anything else is a BUMPED.
+- Moving onto a phasing object (`phasing: true`) picks it up (PICKED_UP): it leaves the board and
+  its holder's flag `<agent>_has_<object>` turns on. The holder can then move into any wall that
+  isn't on the board's border, emitting PHASED for each wall cell it enters.
 - INTERACT on a switch tile toggles that switch's flag (TOGGLED, payload {"on": new value}).
   INTERACT anywhere else does nothing.
 - Entering a goal tile ends the agent's episode (REACHED_GOAL). Entering a checkpoint tile emits
@@ -26,7 +29,7 @@ from dataclasses import replace
 from typing import Optional
 
 from gridlock.env.events import Event, EventKind, Pos
-from gridlock.env.grid import Action, Grid, Tile
+from gridlock.env.grid import Action, Grid, Tile, holder_flag
 
 DEFAULT_OBJECT = {"pushable": True, "breakable": False}
 
@@ -49,6 +52,14 @@ class Referee:
         self.switches = dict(switches or {})
         self.starts = {aid: tuple(pos) for aid, pos in (starts or {}).items()}
         self.trap_off_flags = frozenset(trap_off_flags or ())
+        self.phasing = sorted(oid for oid, props in self.object_props.items() if props.get("phasing"))
+
+    def can_phase(self, state, agent_id: str) -> bool:
+        """The agent holds a phasing object, so it can walk into walls off the border."""
+        return any(holder_flag(agent_id, oid) in state.flags for oid in self.phasing)
+
+    def _can_enter(self, state, agent_id: str, cell: Pos) -> bool:
+        return self.grid.is_walkable(cell) or (self.grid.is_phasable(cell) and self.can_phase(state, agent_id))
 
     def legal_actions(self, state, agent_id: str) -> list[Action]:
         """Actions that can do something: STAY, moves that don't walk into a wall (pushing or
@@ -61,7 +72,7 @@ class Referee:
             if action is Action.INTERACT:
                 if pos in self.switches:
                     actions.append(action)
-            elif not _is_move(action) or self.grid.is_walkable(_shift(pos, action)):
+            elif not _is_move(action) or self._can_enter(state, agent_id, _shift(pos, action)):
                 actions.append(action)
         return actions
 
@@ -76,10 +87,12 @@ class Referee:
         dest = dict(pos)
         pushes: dict[str, tuple[str, Pos]] = {}      # agent -> (object, cell the object moves to)
         breaks: dict[str, str] = {}                  # agent -> object it breaks
+        pickups: dict[str, str] = {}                 # agent -> phasing object it walks onto
 
         def stop(aid: str, target: str, blocker: Optional[str] = None) -> None:
             dest[aid] = pos[aid]
             pushes.pop(aid, None)
+            pickups.pop(aid, None)
             events.append(Event(t, aid, EventKind.BUMPED, pos[aid], target=target))
             if blocker is not None:
                 events.append(Event(t, blocker, EventKind.BLOCKED, pos[blocker], target=aid))
@@ -90,13 +103,16 @@ class Referee:
             if not _is_move(action):
                 continue
             target = _shift(pos[aid], action)
-            if not self.grid.is_walkable(target):
+            if not self._can_enter(state, aid, target):
                 stop(aid, "wall")
             elif target in object_at:
                 oid = object_at[target]
                 beyond = _shift(target, action)
                 props = self.object_props.get(oid, DEFAULT_OBJECT)
-                if props.get("pushable") and self._object_can_enter(beyond, object_at, pos, active):
+                if props.get("phasing"):
+                    pickups[aid] = oid
+                    dest[aid] = target
+                elif props.get("pushable") and self._object_can_enter(beyond, object_at, pos, active):
                     pushes[aid] = (oid, beyond)
                     dest[aid] = target
                 elif props.get("breakable"):
@@ -161,7 +177,13 @@ class Referee:
                     new_objects[oid] = beyond
                     events.append(Event(t, aid, EventKind.PUSHED, beyond, target=oid,
                                         payload={"from": list(dest[aid])}))
+                if aid in pickups:
+                    new_objects[pickups[aid]] = None
+                    flags.add(holder_flag(aid, pickups[aid]))
+                    events.append(Event(t, aid, EventKind.PICKED_UP, dest[aid], target=pickups[aid]))
                 tile = self.grid.tile_at(dest[aid])
+                if tile is Tile.WALL:
+                    events.append(Event(t, aid, EventKind.PHASED, dest[aid]))
                 if tile is Tile.GOAL:
                     done.add(aid)
                     events.append(Event(t, aid, EventKind.REACHED_GOAL, dest[aid]))

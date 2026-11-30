@@ -16,7 +16,7 @@ only moves forward, so the search space is finite and A* terminates.
 
 Heuristic. The best R still available bounds the remaining cost from below. With s the reward
 per step, g the goal reward and d the walking distance to the nearest goal (ignoring objects,
-traps and other agents), no step that doesn't reach the goal earns more than p = M - g. Reaching
+traps and other agents, and through walls when the level has a phasing object), no step that doesn't reach the goal earns more than p = M - g. Reaching
 the goal after k >= d steps earns at most k * p + g, and never reaching it earns at most
 (H - t) * p. The heuristic is M * (H - t) minus the larger of those bounds. It is admissible, so
 the first time the end of the play is popped from the queue, that play is optimal.
@@ -58,7 +58,8 @@ class AStarAgent(PlanningAgent):
 
     def reset(self, env) -> None:
         self._successors = {}
-        self._goal_distance = env.grid.distances_from(env.grid.cells(Tile.GOAL))
+        phasing = any(p.get("phasing") for p in (getattr(env.scenario, "object_props", None) or {}).values())
+        self._goal_distance = env.grid.distances_from(env.grid.cells(Tile.GOAL), through_walls=phasing)
         super().reset(env)
 
     def search(self, env) -> list[Action]:
