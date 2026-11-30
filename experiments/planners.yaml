@@ -1,7 +1,7 @@
 # The planners on every level: A* maximises R, CSP takes the shortest route to the goal, and
 # csp_intent is the CSP told the levels' intent rules (an ablation: what the planner does when it
 # knows R*). Planners are deterministic, so one seed is enough unless opponents are added.
-scenarios: [vase, midfield]
+scenarios: [vase_small, midfield]
 seeds: [0]
 max_steps: 100
 agents:

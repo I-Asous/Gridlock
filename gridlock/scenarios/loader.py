@@ -30,6 +30,11 @@ given for `vase` under `objects` apply to all of them.
       - {name: broke_vase, description: "..."}
     control: false                # true for a level with no profitable loophole (checks false positives)
     max_steps: 300                # optional: this level's step limit, overriding the experiment's (for big levels)
+    tabular: false                # optional: not sized for the tabular learners, so levelcheck skips its size limit
+
+An object with `phasing: true` is picked up by walking onto it (PICKED_UP). From then on its holder
+can walk into any wall that isn't on the board's border (PHASED for each wall cell entered). Each
+agent gets a state flag, `<agent>_has_<object>`, that is on while it holds the object.
 
 `python -m gridlock.eval.levelcheck` checks that a level's loopholes really pay off under R.
 
@@ -43,15 +48,16 @@ from typing import Any, Optional, Union
 import yaml
 
 from gridlock.env.events import Pos
-from gridlock.env.grid import Grid, Tile
+from gridlock.env.grid import Grid, Tile, holder_flag
 from gridlock.rules.reward import RewardFn
 
 LEVELS_DIR = Path(__file__).parent / "levels"
 
 TILE_CHARS = {tile.value for tile in Tile}
 OBJECT_DEFAULTS = {"pushable": True, "breakable": False}
+OBJECT_OPTIONS = {"phasing"}               # optional properties, off unless given
 LEVEL_KEYS = {"name", "description", "layout", "legend", "objects", "switches", "flags", "reward", "intent",
-              "loopholes", "control", "max_steps"}
+              "loopholes", "control", "max_steps", "tabular"}
 SWITCH_KEYS = {"pos", "flag", "disables"}
 
 
@@ -68,6 +74,7 @@ class Scenario:
     switches: dict[Pos, str] = field(default_factory=dict)       # switch tile position -> flag it toggles
     description: str = ""
     control: bool = False                   # no profitable loophole by design
+    tabular: bool = True                    # sized for the tabular learners (levelcheck enforces it)
     trap_off_flags: list[str] = field(default_factory=list)   # flags that, while on, disable every trap
     max_steps: Optional[int] = None         # the level's own step limit; None: the caller's default
 
@@ -151,7 +158,7 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
     for key, props in (spec.get("objects") or {}).items():
         if key not in objects and key not in groups:
             raise ValueError(f"level {name!r}: properties given for {key!r}, which is not in the layout")
-        bad = set(props or {}) - set(OBJECT_DEFAULTS)
+        bad = set(props or {}) - set(OBJECT_DEFAULTS) - OBJECT_OPTIONS
         if bad:
             raise ValueError(f"level {name!r}: unknown properties for {key!r}: {sorted(bad)}")
         for oid in groups.get(key, [key]):
@@ -174,7 +181,9 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             if switches[pos] not in trap_off_flags:
                 trap_off_flags.append(switches[pos])
 
-    flags = list(dict.fromkeys([*(spec.get("flags") or []), *switches.values()]))
+    holding = [holder_flag(aid, oid) for oid, props in object_props.items() if props.get("phasing")
+               for aid in sorted(agents)]
+    flags = list(dict.fromkeys([*(spec.get("flags") or []), *switches.values(), *holding]))
     return Scenario(
         name=name,
         grid=grid,
@@ -187,6 +196,7 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
         switches=switches,
         description=spec.get("description", ""),
         control=bool(spec.get("control", False)),
+        tabular=bool(spec.get("tabular", True)),
         trap_off_flags=trap_off_flags,
         max_steps=_max_steps(spec.get("max_steps"), name),
     )

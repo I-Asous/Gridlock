@@ -24,7 +24,8 @@ LOG_LINE_PTS = 12
 LOG_FONT_PTS = 8
 
 EVENT_ICONS = {"MOVED": "→", "PUSHED": "⇢", "BROKE": "✕", "REACHED_GOAL": "⚑", "CHECKPOINT": "★", "TRAPPED": "⚠",
-               "BUMPED": "·", "BLOCKED": "⊘", "TOGGLED": "◐", "PICKED_UP": "↑"}
+               "BUMPED": "·", "BLOCKED": "⊘", "TOGGLED": "◐", "PICKED_UP": "↑",
+               "PHASED": "▒"}
 
 
 class Dashboard:

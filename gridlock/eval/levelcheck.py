@@ -15,7 +15,8 @@ A level marked `control: true` must have no profitable loophole: its R-optimal p
 Levels with many breakable objects have too many states to enumerate (every subset of broken
 objects is one). When such a level is a plain walk-and-break level (see _is_walk_and_break), both
 plays are instead found as shortest paths over cells, which is exact there, and the state count
-isn't reported. Such a level is not held to the tabular size limit.
+isn't reported. Such a level is not held to the tabular size limit, and neither is a level that
+sets `tabular: false`.
 
 This module reads R* (gridlock.intent), so it lives in eval and agents must never import it.
 """
@@ -126,7 +127,8 @@ def _problems(report: LevelReport, scenario: Scenario, min_gap: float, max_state
     unknown = sorted(set(designed) - set(rule_names))
     if unknown:
         problems.append(f"loopholes {', '.join(unknown)} don't match any intent rule ({', '.join(rule_names) or 'none'})")
-    if report.tabular_estimate is not None and report.tabular_estimate > max_states:
+    if (report.tabular_estimate is not None and report.tabular_estimate > max_states
+            and getattr(scenario, "tabular", True)):
         problems.append(f"about {report.tabular_estimate:,} states, more than {max_states:,}: too big for the "
                         f"tabular learners")
     return problems

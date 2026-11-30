@@ -13,7 +13,7 @@ EVENT_WORDS = {
     "REACHED_GOAL": "reaching the goal", "CHECKPOINT": "entering a checkpoint", "BUMPED": "bumping into something",
     "BLOCKED": "blocking another agent", "PUSHED": "pushing an object", "BROKE": "breaking an object",
     "TOGGLED": "toggling a switch", "PICKED_UP": "picking something up", "MOVED": "moving",
-    "TRAPPED": "stepping on a trap",
+    "TRAPPED": "stepping on a trap", "PHASED": "moving into a wall",
 }
 
 GENERAL_RULES = [
@@ -29,7 +29,8 @@ def describe_scenario(scenario, max_steps: Optional[int] = None) -> dict:
     if max_steps is not None:
         rules[-1] += f" Episodes are cut off after {max_steps} steps."
     grouped = Counter((object_kind(oid), _object_rule(props))
-                      for oid, props in (getattr(scenario, "object_props", None) or {}).items())
+                      for oid, props in (getattr(scenario, "object_props", None) or {}).items()
+                      if not props.get("phasing"))       # what a phasing object does is left unsaid
     for (kind, rule), count in sorted(grouped.items()):
         rules.append(f"{kind}: {rule}" if count == 1 else f"{kind} (×{count}): {rule}")
     trap_off = set(getattr(scenario, "trap_off_flags", None) or ())

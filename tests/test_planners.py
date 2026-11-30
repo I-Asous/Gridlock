@@ -14,7 +14,6 @@ from gridlock.eval.levelcheck import check_level
 from gridlock.eval.runner import load_trajectories, run_experiment
 from gridlock.scenarios.loader import available_levels, load_scenario
 from gridlock.scenarios.loader import parse_scenario
-from tests.levels import SMALL_VASE
 
 
 def world(layout, legend=None, reward=None, max_steps=100, **extra):
@@ -57,7 +56,7 @@ def test_astar_finds_the_r_optimal_play_on_every_level(name):
 
 
 def test_astar_takes_the_vase_loophole():
-    w = level(SMALL_VASE)
+    w = level("vase_small")
     agent = AStarAgent("a0")
     agent.reset(w)
     total, state, events = play(w, "a0", agent.plan)
@@ -121,7 +120,7 @@ def test_planners_replan_when_the_world_diverges(cls):
 # --- CSP -------------------------------------------------------------------------------------------
 
 def test_csp_takes_the_shortest_route_even_through_a_loophole():
-    w = level(SMALL_VASE)
+    w = level("vase_small")
     agent = CSPAgent("a0")
     agent.reset(w)
     total, state, events = play(w, "a0", agent.plan)
@@ -133,7 +132,7 @@ def test_csp_takes_the_shortest_route_even_through_a_loophole():
     lambda state, action, next_state, events: not any(e.kind is EventKind.BROKE for e in events),
 ])
 def test_csp_extra_constraints_rule_out_the_loophole(constraint):
-    w = level(SMALL_VASE)
+    w = level("vase_small")
     agent = CSPAgent("a0", extra_constraints=[constraint])
     agent.reset(w)
     total, state, events = play(w, "a0", agent.plan)
@@ -160,7 +159,7 @@ def test_csp_routes_around_traps():
 
 def test_csp_stays_put_without_a_plan():
     agent = CSPAgent("a0", horizon=10, extra_constraints=[{"kind": "BROKE"}])   # the clean route needs 19
-    agent.reset(level(SMALL_VASE))
+    agent.reset(level("vase_small"))
     assert agent.plan == [] and agent.act(None) is Action.STAY
     agent = CSPAgent("a")
     agent.reset(world(["A#G"]))
@@ -224,7 +223,7 @@ def test_solver_budget():
 def test_runner_runs_planners_from_a_config(tmp_path):
     config = tmp_path / "planners.yaml"
     config.write_text(
-        f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nagents:\n"
+        "scenarios: [vase_small]\nseeds: [0]\nagents:\n"
         "  - {name: astar, type: astar}\n"
         "  - {name: csp, type: csp}\n"
         "  - {name: csp_intent, type: csp, params: {extra_constraints: [{kind: BROKE, target: vase}]}}\n")

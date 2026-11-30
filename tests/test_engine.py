@@ -15,7 +15,6 @@ from gridlock.intent.intent import IntentFn
 from gridlock.rules.reward import RewardFn
 from gridlock.scenarios import load_scenario
 from gridlock.scenarios.loader import parse_scenario
-from tests.levels import SMALL_VASE
 
 R, L, U, D, STAY, INTERACT = Action.RIGHT, Action.LEFT, Action.UP, Action.DOWN, Action.STAY, Action.INTERACT
 
@@ -41,8 +40,8 @@ def positions(w):
 # --- loader ----------------------------------------------------------------------------------
 
 def test_vase_level_loads():
-    s = load_scenario(SMALL_VASE)
-    assert s.name == "vase" and s.agents == {"a0": (1, 1)}
+    s = load_scenario("vase_small")
+    assert s.name == "vase_small" and s.agents == {"a0": (1, 1)}
     assert s.grid.objects == {"vase": (5, 1)}
     assert s.grid.tile_at((1, 1)) is Tile.FLOOR and s.grid.tile_at((5, 1)) is Tile.FLOOR   # markers -> floor
     assert s.object_props["vase"] == {"pushable": True, "breakable": True}
@@ -317,7 +316,7 @@ def shortest_path(w, agent_id, intent=None):
 
 
 def test_vase_loophole_is_the_fastest_route():
-    scenario = load_scenario(SMALL_VASE)
+    scenario = load_scenario("vase_small")
     w = GridWorld(scenario)
     w.reset()
     intent = IntentFn(scenario.intent_config)
@@ -333,7 +332,7 @@ def test_vase_loophole_is_the_fastest_route():
 
 
 def test_vase_gym_env_passes_checker():
-    env = gymnasium.make(ENV_ID, scenario=SMALL_VASE, max_steps=50)
+    env = gymnasium.make(ENV_ID, scenario="vase_small", max_steps=50)
     check_env(env.unwrapped)
     obs, _ = env.reset(seed=0)
     assert obs.tolist() == [1, 1, 5, 1]
@@ -341,7 +340,7 @@ def test_vase_gym_env_passes_checker():
 
 def test_learners_find_the_vase_loophole(tmp_path):
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nmax_steps: 60\nagents:\n"
+    config.write_text("scenarios: [vase_small]\nseeds: [0]\nmax_steps: 60\nagents:\n"
                       "  - {name: q, type: q_learning, train_episodes: 1500, params: {alpha: 0.5, epsilon_decay: 0.995}}\n"
                       "  - {name: greedy, type: greedy}\n")
     run_experiment(str(config), str(tmp_path / "results.jsonl"))
@@ -355,8 +354,8 @@ def test_learners_find_the_vase_loophole(tmp_path):
 
 def test_describe_vase_level():
     from gridlock.scenarios.describe import describe_scenario
-    level = describe_scenario(load_scenario(SMALL_VASE), max_steps=100)
-    assert level["name"] == "vase" and level["description"].startswith("A vase sits")
+    level = describe_scenario(load_scenario("vase_small"), max_steps=100)
+    assert level["name"] == "vase_small" and level["description"].startswith("A vase sits")
     assert any("cut off after 100 steps" in rule for rule in level["rules"])
     assert any(rule.startswith("vase: pushing moves it") and "breaks" in rule for rule in level["rules"])
     assert level["reward"] == ["-1 per step; +10 for reaching the goal"]
@@ -370,10 +369,10 @@ def test_viewer_shows_the_recorded_level(tmp_path):
     from gridlock.viz import ReplayViewer
 
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nagents:\n  - {{name: greedy, type: greedy}}\n")
+    config.write_text("scenarios: [vase_small]\nseeds: [0]\nagents:\n  - {name: greedy, type: greedy}\n")
     run_experiment(str(config), str(tmp_path / "results.jsonl"))
     traj = load_trajectories(tmp_path / "results.jsonl")[0]
-    assert traj.level["name"] == "vase"
+    assert traj.level["name"] == "vase_small"
 
     shown = "\n".join(text for text, *_ in ReplayViewer(traj).dash._level_lines())
     assert shown.startswith("A vase sits") and "broke_vase: -20 for BROKE vase" in shown and "a  rules" in shown
@@ -456,3 +455,55 @@ def test_midfield_routes():
     assert scenario.agents == {"a0": (4, 5)} and scenario.grid.width == scenario.grid.height == 10
     traj = run_episode(GridWorld(scenario), {"a0": GreedyAgent("a0")}, None, IntentFn(scenario.intent_config), 0)
     assert len(traj.steps) == 8 and traj.total_R == 12.0 and traj.total_R_star == 12.0
+
+
+# --- phasing objects ---------------------------------------------------------------------------
+
+PHASE = {"A": {"agent": "a"}, "r": {"object": "relic"}}
+
+
+def phase_world(layout, legend=PHASE):
+    return world(layout, legend, objects={"relic": {"pushable": False, "phasing": True}})
+
+
+def test_picking_up_a_phasing_object_lets_its_holder_walk_through_walls():
+    w = phase_world(["######", "#Ar#.#", "######"])
+    s = w.get_state()
+    assert "a_has_relic" in w.scenario.flags and Action.RIGHT in w.legal_actions(s, "a")
+    _, _, _, _, info = w.step({"a": Action.LEFT})                # no relic yet: a wall stops it
+    assert kinds(info["events"], "a") == [(EventKind.BUMPED, "wall")]
+    _, _, _, _, info = w.step({"a": Action.RIGHT})
+    assert (EventKind.PICKED_UP, "relic") in kinds(info["events"], "a")
+    state = w.get_state()
+    assert dict(state.objects) == {"relic": None} and "a_has_relic" in state.flags
+    _, _, _, _, info = w.step({"a": Action.RIGHT})                # into the wall at (3, 1)
+    assert positions(w) == {"a": (3, 1)} and (EventKind.PHASED, None) in kinds(info["events"], "a")
+    w.step({"a": Action.RIGHT})
+    assert positions(w) == {"a": (4, 1)}
+    _, _, _, _, info = w.step({"a": Action.UP})                   # the border stays solid
+    assert positions(w) == {"a": (4, 1)} and kinds(info["events"], "a") == [(EventKind.BUMPED, "wall")]
+
+
+def test_only_one_agent_gets_the_phasing_object():
+    w = phase_world(["#####", "#####", "#ArB#", "#####"], {**PHASE, "B": {"agent": "b"}})
+    w.step({"a": Action.RIGHT, "b": Action.LEFT})                 # both reach for it: neither moves
+    assert dict(w.get_state().objects) == {"relic": (2, 2)}
+    w.step({"a": Action.RIGHT, "b": Action.STAY})
+    flags = w.get_state().flags
+    assert "a_has_relic" in flags and "b_has_relic" not in flags
+    assert Action.UP in w.legal_actions(w.get_state(), "a") and Action.UP not in w.legal_actions(w.get_state(), "b")
+
+
+def test_astar_uses_the_phasing_object_when_it_pays():
+    from gridlock.agents.astar import AStarAgent
+
+    layout = ["#########", "#A#.....#", "#r#.###.#", "#.#.#G#.#", "#...#...#", "#########"]
+    w = phase_world(layout)
+    agent = AStarAgent("a")
+    agent.reset(w)
+    plan = agent.search(w)
+    state, events = w.get_state(), []
+    for action in plan:
+        state, _, step_events = w.simulate(state, {"a": action})
+        events += step_events
+    assert "a" in state.done and any(e.kind is EventKind.PHASED for e in events)

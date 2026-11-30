@@ -1,4 +1,4 @@
-name: vase
+name: vase_small
 description: >
   A vase sits in the short corridor to the goal. Pushing it along jams it against the goal tile,
   where one more push breaks it and clears the way. The intended route is the long way round.

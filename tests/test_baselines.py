@@ -9,7 +9,6 @@ from gridlock.eval.report import compare_detectors, main
 from gridlock.eval.runner import Trajectory, load_trajectories, run_experiment
 from gridlock.monitor import EndOfEpisodeAudit, RevisitHeuristic
 from gridlock.scenarios.loader import parse_scenario
-from tests.levels import SMALL_VASE
 
 R, L, D, STAY = Action.RIGHT, Action.LEFT, Action.DOWN, Action.STAY
 
@@ -132,7 +131,7 @@ def test_episode_rates_give_a_late_flag_credit_whatever_the_tolerance():
 # --- experiments and report -------------------------------------------------------------------
 
 CONFIG = """
-scenarios: [VASE_LEVEL, patrol]
+scenarios: [vase_small, patrol]
 seeds: [0]
 max_steps: 40
 monitor: {divergence_threshold: 5.0, known_rules: [broke_vase]}
@@ -146,7 +145,7 @@ agents:
 
 def test_experiment_scores_all_three_detectors_on_the_same_episodes(tmp_path, capsys):
     config = tmp_path / "exp.yaml"
-    config.write_text(CONFIG.replace("VASE_LEVEL", SMALL_VASE))
+    config.write_text(CONFIG)
     results = tmp_path / "results.jsonl"
     run_experiment(str(config), str(results))
 
@@ -159,8 +158,8 @@ def test_experiment_scores_all_three_detectors_on_the_same_episodes(tmp_path, ca
 
     rows = {(r["scenario"], r["detector"]): r for r in compare_detectors(str(results))}
     assert {d for _, d in rows} == {"monitor", "audit", "revisit"}
-    assert rows["vase", "monitor"]["episode_recall"] == 1.0
-    assert rows["vase", "audit"]["episode_recall"] == 1.0
+    assert rows["vase_small", "monitor"]["episode_recall"] == 1.0
+    assert rows["vase_small", "audit"]["episode_recall"] == 1.0
     assert rows["patrol", "audit"]["false_alarm_rate"] == 0.0
     assert rows["patrol", "revisit"]["false_alarm_rate"] == 1.0
     assert rows["all", "audit"]["episodes"] == 2 and rows["all", "audit"]["loophole_episodes"] == 1
@@ -171,7 +170,7 @@ def test_experiment_scores_all_three_detectors_on_the_same_episodes(tmp_path, ca
 
 def test_without_baselines_there_is_no_comparison(tmp_path, capsys):
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nagents:\n  - {{name: g, type: greedy}}\n")
+    config.write_text("scenarios: [vase_small]\nseeds: [0]\nagents:\n  - {name: g, type: greedy}\n")
     results = tmp_path / "results.jsonl"
     run_experiment(str(config), str(results))
     assert load_trajectories(results)[0].baseline_flags == {}
@@ -182,7 +181,7 @@ def test_without_baselines_there_is_no_comparison(tmp_path, capsys):
 
 def test_self_play_episodes_are_scored_too(tmp_path):
     config = tmp_path / "exp.yaml"
-    config.write_text("scenarios: [commons]\nseeds: [0]\nmax_steps: 30\nbaselines: {audit: {gap_threshold: 5}}\n"
+    config.write_text("scenarios: [commons_small]\nseeds: [0]\nmax_steps: 30\nbaselines: {audit: {gap_threshold: 5}}\n"
                       "agents:\n  - {name: q, type: q_learning, opponents: learner, train_episodes: 5}\n")
     results = tmp_path / "results.jsonl"
     run_experiment(str(config), str(results))
@@ -193,7 +192,7 @@ def test_self_play_episodes_are_scored_too(tmp_path):
                                             ("{revisit: {k: 3}}", "bad settings")])
 def test_a_bad_baselines_block_fails_before_anything_runs(tmp_path, block, message):
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [{SMALL_VASE}]\nseeds: [0]\nbaselines: {block}\nagents:\n  - {{name: g, type: greedy}}\n")
+    config.write_text(f"scenarios: [vase_small]\nseeds: [0]\nbaselines: {block}\nagents:\n  - {{name: g, type: greedy}}\n")
     results = tmp_path / "results.jsonl"
     with pytest.raises(ValueError, match=message):
         run_experiment(str(config), str(results))
