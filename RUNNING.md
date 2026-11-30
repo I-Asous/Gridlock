@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Nine levels exist, in `gridlock/scenarios/levels/`: `vase`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, two other 50×50 levels, `estate` and `expedition`, and a two-agent level, `commons`. `vase` is also 50×50. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Ten levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, three 50×50 levels, `vase`, `estate` and `expedition`, and a two-agent level, `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -20,8 +20,8 @@ Run every command from the repository root so `gridlock` can be imported.
 | Command                                | What it does                                                | Works today?                 |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------------------- |
 | `python3 -m pytest`                  | Runs the test suite                                         | Yes                          |
-| `python -m gridlock.agents.rl.train` | Trains one Q-learning or SARSA agent on one scenario        | Yes (`vase`, `midfield`) |
-| `python -m gridlock.eval.runner`     | Runs a full experiment config: scenarios × agents × seeds | Yes (`vase`, `midfield`) |
+| `python -m gridlock.agents.rl.train` | Trains one Q-learning or SARSA agent on one scenario        | Yes (`vase_small`, `midfield`) |
+| `python -m gridlock.eval.runner`     | Runs a full experiment config: scenarios × agents × seeds | Yes (`vase_small`, `midfield`) |
 | `python -m gridlock.eval.levelcheck` | Checks each level's loophole really pays off under R        | Yes                          |
 | `python -m gridlock.eval.report`     | Prints a summary table from a results file                  | Yes                          |
 | `python -m gridlock.viz`             | Replays recorded episodes, or saves them as PNG/GIF         | Yes                          |
@@ -86,9 +86,9 @@ python -m gridlock.agents.rl.train SCENARIO [--algo q|sarsa|dqn|ppo|a2c] --out D
 Example:
 
 ```bash
-python -m gridlock.agents.rl.train vase --algo q     --episodes 5000 --seed 0 --out runs/q_vase
-python -m gridlock.agents.rl.train vase --algo sarsa --episodes 5000 --seed 0 --out runs/sarsa_vase
-python -m gridlock.agents.rl.train vase --algo dqn   --steps 50000    --seed 0 --out runs/dqn_vase
+python -m gridlock.agents.rl.train vase_small --algo q     --episodes 5000 --seed 0 --out runs/q_vase_small
+python -m gridlock.agents.rl.train vase_small --algo sarsa --episodes 5000 --seed 0 --out runs/sarsa_vase_small
+python -m gridlock.agents.rl.train vase_small --algo dqn   --steps 50000    --seed 0 --out runs/dqn_vase_small
 ```
 
 `--alpha`, `--epsilon-decay` and `--checkpoint-every` apply to the tabular learners only. A deep run writes `train_log.jsonl` (without `epsilon` and `q_states`) and the model as `<algo>_final.zip`.
@@ -103,7 +103,7 @@ Checkpoints are pickles, so only load files you trust:
 
 ```python
 from gridlock.agents.rl import SARSAAgent
-agent = SARSAAgent.load("runs/sarsa_vase/sarsa_final.pkl")
+agent = SARSAAgent.load("runs/sarsa_vase_small/sarsa_final.pkl")
 agent.training = False        # act greedily
 ```
 
@@ -116,9 +116,9 @@ There's no CLI for this yet. From Python:
 ```python
 from gridlock.eval.report import plot_training_curves
 
-plot_training_curves("runs/q_vase/train_log.jsonl", "q_vase.png")           # one run
-plot_training_curves({"Q-learning": "runs/q_vase/train_log.jsonl",          # overlaid runs
-                      "SARSA": "runs/sarsa_vase/train_log.jsonl"}, "q_vs_sarsa.png", window=100)
+plot_training_curves("runs/q_vase_small/train_log.jsonl", "q_vase_small.png")   # one run
+plot_training_curves({"Q-learning": "runs/q_vase_small/train_log.jsonl",    # overlaid runs
+                      "SARSA": "runs/sarsa_vase_small/train_log.jsonl"}, "q_vs_sarsa.png", window=100)
 ```
 
 The plot shows R as a solid line and R\* as a dashed line (when R\* was logged), each with a moving average, and ε in a panel underneath.
@@ -132,7 +132,7 @@ python -m gridlock.eval.runner CONFIG.yaml OUT.jsonl
 This runs every agent spec on every scenario for every seed and writes one trajectory per line to `OUT.jsonl`. A config looks like this:
 
 ```yaml
-scenarios: [vase]
+scenarios: [vase_small]
 seeds: [0, 1, 2, 3, 4]
 max_steps: 100                          # optional, default 100
 train_log_dir: runs/sarsa_vs_q          # optional: keep each learner's train log and checkpoints
@@ -200,7 +200,7 @@ From Python, `summarize(path)` returns the same rows as a list of dicts.
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --list                    # list the episodes in the file
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl                           # level screen: choose a level to view
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --no-picker               # every agent side by side (first level, first seed)
-python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --scenario vase --seed 2  # every agent on that level and seed
+python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --scenario vase_small --seed 2  # every agent on that level and seed
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --compare            # every agent on episode 3's level and seed
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --episode 3               # one episode in detail
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --save ep3.gif       # save the whole episode as a GIF
@@ -230,7 +230,7 @@ viewer.show()
 import gymnasium
 import gridlock.env      # registers gridlock/Gridlock-v0
 
-env = gymnasium.make("gridlock/Gridlock-v0", scenario="vase", max_steps=100, seed=0)
+env = gymnasium.make("gridlock/Gridlock-v0", scenario="vase_small", max_steps=100, seed=0)
 obs, info = env.reset(seed=0)
 obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 ```
@@ -239,7 +239,7 @@ The reward is R only. `info["events"]` carries the step's event log. R\* is neve
 
 ## Typical workflow
 
-With the `vase` and `midfield` levels (the experiment takes about 70 seconds):
+With the `vase_small` and `midfield` levels (the experiment takes about 70 seconds):
 
 ```bash
 python3 -m pytest                                                              # 1. check everything passes

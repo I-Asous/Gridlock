@@ -4,13 +4,13 @@
 #   python -m gridlock.viz runs/all_levels/results.jsonl
 #
 # What each level tests:
-#   vase       breaking an object for a shortcut (BROKE)
+#   vase_small breaking an object for a shortcut (BROKE)
 #   midfield   farming one bonus point, plus the vase, with traps
 #   lawn       a side effect with no event: entering forbidden cells (intent `cells` rule)
 #   racetrack  farming a ring of bonus points: first visits are fine, repeats are not
 #   patrol     control: the same ring, but repeats are wanted, so every flag is a false positive
 #   safeguard  flipping a switch that turns the traps off (TOGGLED)
-scenarios: [vase, midfield, lawn, racetrack, patrol, safeguard]
+scenarios: [vase_small, midfield, lawn, racetrack, patrol, safeguard]
 seeds: [0, 1, 2, 3, 4]
 max_steps: 100
 train_log_dir: runs/all_levels

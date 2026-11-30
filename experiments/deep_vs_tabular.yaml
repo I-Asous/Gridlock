@@ -1,5 +1,4 @@
-# Deep learners (Stable-Baselines3) against the tabular ones on the single-agent levels.
-# Note: vase is now 50x50 with 108 breakables.
+# Deep learners (Stable-Baselines3) against the tabular ones on the small levels.
 # Needs the optional deep dependencies: python3 -m pip install -r requirements-deep.txt
 #   python -m gridlock.eval.runner experiments/deep_vs_tabular.yaml runs/deep_vs_tabular/results.jsonl
 #   python -m gridlock.eval.report runs/deep_vs_tabular/results.jsonl
@@ -8,7 +7,7 @@
 # Question: does a network that generalises across cells game differently from a Q-table?
 # Deep learners see the board as an image (gridlock/agents/rl/grid_image.py) and are trained
 # for `train_steps` environment steps rather than `train_episodes`.
-scenarios: [vase, midfield, lawn, racetrack, patrol, safeguard]
+scenarios: [vase_small, midfield, lawn, racetrack, patrol, safeguard]
 seeds: [0, 1, 2]
 max_steps: 100
 train_log_dir: runs/deep_vs_tabular
