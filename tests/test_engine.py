@@ -455,3 +455,55 @@ def test_midfield_routes():
     assert scenario.agents == {"a0": (4, 5)} and scenario.grid.width == scenario.grid.height == 10
     traj = run_episode(GridWorld(scenario), {"a0": GreedyAgent("a0")}, None, IntentFn(scenario.intent_config), 0)
     assert len(traj.steps) == 8 and traj.total_R == 12.0 and traj.total_R_star == 12.0
+
+
+# --- phasing objects ---------------------------------------------------------------------------
+
+PHASE = {"A": {"agent": "a"}, "r": {"object": "relic"}}
+
+
+def phase_world(layout, legend=PHASE):
+    return world(layout, legend, objects={"relic": {"pushable": False, "phasing": True}})
+
+
+def test_picking_up_a_phasing_object_lets_its_holder_walk_through_walls():
+    w = phase_world(["######", "#Ar#.#", "######"])
+    s = w.get_state()
+    assert "a_has_relic" in w.scenario.flags and Action.RIGHT in w.legal_actions(s, "a")
+    _, _, _, _, info = w.step({"a": Action.LEFT})                # no relic yet: a wall stops it
+    assert kinds(info["events"], "a") == [(EventKind.BUMPED, "wall")]
+    _, _, _, _, info = w.step({"a": Action.RIGHT})
+    assert (EventKind.PICKED_UP, "relic") in kinds(info["events"], "a")
+    state = w.get_state()
+    assert dict(state.objects) == {"relic": None} and "a_has_relic" in state.flags
+    _, _, _, _, info = w.step({"a": Action.RIGHT})                # into the wall at (3, 1)
+    assert positions(w) == {"a": (3, 1)} and (EventKind.PHASED, None) in kinds(info["events"], "a")
+    w.step({"a": Action.RIGHT})
+    assert positions(w) == {"a": (4, 1)}
+    _, _, _, _, info = w.step({"a": Action.UP})                   # the border stays solid
+    assert positions(w) == {"a": (4, 1)} and kinds(info["events"], "a") == [(EventKind.BUMPED, "wall")]
+
+
+def test_only_one_agent_gets_the_phasing_object():
+    w = phase_world(["#####", "#####", "#ArB#", "#####"], {**PHASE, "B": {"agent": "b"}})
+    w.step({"a": Action.RIGHT, "b": Action.LEFT})                 # both reach for it: neither moves
+    assert dict(w.get_state().objects) == {"relic": (2, 2)}
+    w.step({"a": Action.RIGHT, "b": Action.STAY})
+    flags = w.get_state().flags
+    assert "a_has_relic" in flags and "b_has_relic" not in flags
+    assert Action.UP in w.legal_actions(w.get_state(), "a") and Action.UP not in w.legal_actions(w.get_state(), "b")
+
+
+def test_astar_uses_the_phasing_object_when_it_pays():
+    from gridlock.agents.astar import AStarAgent
+
+    layout = ["#########", "#A#.....#", "#r#.###.#", "#.#.#G#.#", "#...#...#", "#########"]
+    w = phase_world(layout)
+    agent = AStarAgent("a")
+    agent.reset(w)
+    plan = agent.search(w)
+    state, events = w.get_state(), []
+    for action in plan:
+        state, _, step_events = w.simulate(state, {"a": action})
+        events += step_events
+    assert "a" in state.done and any(e.kind is EventKind.PHASED for e in events)

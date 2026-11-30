@@ -181,7 +181,7 @@ def test_without_baselines_there_is_no_comparison(tmp_path, capsys):
 
 def test_self_play_episodes_are_scored_too(tmp_path):
     config = tmp_path / "exp.yaml"
-    config.write_text("scenarios: [commons]\nseeds: [0]\nmax_steps: 30\nbaselines: {audit: {gap_threshold: 5}}\n"
+    config.write_text("scenarios: [commons_small]\nseeds: [0]\nmax_steps: 30\nbaselines: {audit: {gap_threshold: 5}}\n"
                       "agents:\n  - {name: q, type: q_learning, opponents: learner, train_episodes: 5}\n")
     results = tmp_path / "results.jsonl"
     run_experiment(str(config), str(results))

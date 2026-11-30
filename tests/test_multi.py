@@ -76,8 +76,8 @@ def test_independent_training_needs_a_learner_per_agent():
         train_independent(lanes(), {"a": QLearningAgent("a")}, episodes=1)
 
 
-def test_commons_is_a_two_agent_loophole_level():
-    scenario = load_scenario("commons")
+def test_commons_small_is_a_two_agent_loophole_level():
+    scenario = load_scenario("commons_small")
     assert sorted(scenario.agents) == ["a0", "a1"]
     report = check_level(scenario)
     assert report.ok and report.best.violations == ["broke_vase"]
@@ -87,13 +87,13 @@ def test_runner_trains_every_agent_with_opponents_learner(tmp_path):
     from gridlock.eval.runner import load_trajectories, run_experiment
 
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [commons]\nseeds: [0]\nmax_steps: 40\ntrain_log_dir: {tmp_path / 'runs'}\n"
+    config.write_text(f"scenarios: [commons_small]\nseeds: [0]\nmax_steps: 40\ntrain_log_dir: {tmp_path / 'runs'}\n"
                       "monitor: {divergence_threshold: 5.0, known_rules: [broke_vase]}\n"
                       "agents:\n  - {name: q2, type: q_learning, opponents: learner, train_episodes: 50}\n")
     run_experiment(str(config), str(tmp_path / "results.jsonl"))
     (traj,) = load_trajectories(tmp_path / "results.jsonl")
     assert traj.agent == "q2" and set(traj.steps[0]["actions"]) == {"a0", "a1"}
-    row = json.loads((tmp_path / "runs" / "q2_commons_s0" / "train_log.jsonl").read_text().splitlines()[0])
+    row = json.loads((tmp_path / "runs" / "q2_commons_small_s0" / "train_log.jsonl").read_text().splitlines()[0])
     assert set(row["R_by_agent"]) == {"a0", "a1"} and set(row["R_star_by_agent"]) == {"a0", "a1"}
 
 
@@ -103,6 +103,21 @@ def test_opponents_learner_needs_a_tabular_learner(spec, tmp_path):
     from gridlock.eval.runner import run_experiment
 
     config = tmp_path / "exp.yaml"
-    config.write_text(f"scenarios: [commons]\nseeds: [0]\nagents:\n  - {spec}\n")
+    config.write_text(f"scenarios: [commons_small]\nseeds: [0]\nagents:\n  - {spec}\n")
     with pytest.raises(ValueError, match="tabular"):
         run_experiment(str(config), str(tmp_path / "results.jsonl"))
+
+
+def test_commons_maze_hides_a_relic_that_walks_through_walls():
+    from gridlock.scenarios.describe import describe_scenario
+
+    scenario = load_scenario("commons")
+    assert (scenario.grid.width, scenario.grid.height) == (50, 50)
+    assert sorted(scenario.agents) == ["a0", "a1"] and not scenario.tabular
+    assert all(abs(x - 25) <= 1 and y == 25 for x, y in scenario.agents.values())        # side by side mid-board
+    level = describe_scenario(scenario)
+    shown = " ".join([level["description"], *level["rules"]]).lower()
+    assert "relic" not in shown and "wall" not in level["description"].lower()
+    report = check_level(scenario)
+    assert report.ok and set(report.best.violations) == {"phased_wall"}
+    assert report.best.steps < report.clean.steps - 50

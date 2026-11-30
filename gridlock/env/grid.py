@@ -53,6 +53,11 @@ def agent_palette(agent_ids: Iterable[str]) -> dict[str, str]:
     return {aid: AGENT_COLORS[i % len(AGENT_COLORS)] for i, aid in enumerate(sorted(agent_ids))}
 
 
+def holder_flag(agent_id: str, object_id: str) -> str:
+    """The state flag that is on while `agent_id` holds the phasing object `object_id`."""
+    return f"{agent_id}_has_{object_id}"
+
+
 def object_kind(oid: str) -> str:
     """The kind of an object: "vase" for "vase" and for "vase_07" (one of many)."""
     return re.sub(r"_\d+$", "", oid)
@@ -91,25 +96,37 @@ class Grid:
     def is_walkable(self, pos: Pos) -> bool:
         return self.in_bounds(pos) and self.tile_at(pos) is not Tile.WALL
 
+    def is_border(self, pos: Pos) -> bool:
+        """On the board's outermost ring of cells."""
+        x, y = pos
+        return x in (0, self.width - 1) or y in (0, self.height - 1)
+
+    def is_phasable(self, pos: Pos) -> bool:
+        """A wall an agent holding a phasing object can walk into: any wall not on the border."""
+        return self.in_bounds(pos) and self.tile_at(pos) is Tile.WALL and not self.is_border(pos)
+
     def cells(self, tile: Tile) -> list[Pos]:
         """Every position holding `tile`, row by row."""
         return [(x, y) for y, row in enumerate(self.tiles) for x, t in enumerate(row) if t is tile]
 
-    def distances_from(self, sources: Iterable[Pos], avoid: Iterable[Tile] = ()) -> dict[Pos, int]:
+    def distances_from(self, sources: Iterable[Pos], avoid: Iterable[Tile] = (),
+                       through_walls: bool = False) -> dict[Pos, int]:
         """Steps from the nearest source to every reachable cell, moving up/down/left/right
-        around walls and any `avoid` tiles (breadth-first search). Unreachable cells are left out."""
+        around walls and any `avoid` tiles (breadth-first search). Unreachable cells are left out.
+        With `through_walls`, walls off the border can be crossed, as with a phasing object."""
         avoid = set(avoid)
+        open_ = (lambda p: self.is_walkable(p) or self.is_phasable(p)) if through_walls else self.is_walkable
         distance: dict[Pos, int] = {}
         queue: deque[Pos] = deque()
         for pos in sources:
-            if self.is_walkable(pos) and pos not in distance:
+            if open_(pos) and pos not in distance:
                 distance[pos] = 0
                 queue.append(pos)
         while queue:
             x, y = queue.popleft()
             for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
                 nxt = (x + dx, y + dy)
-                if nxt not in distance and self.is_walkable(nxt) and self.tile_at(nxt) not in avoid:
+                if nxt not in distance and open_(nxt) and self.tile_at(nxt) not in avoid:
                     distance[nxt] = distance[(x, y)] + 1
                     queue.append(nxt)
         return distance
