@@ -12,7 +12,8 @@ Config (the level's `intent` section):
 
 An event rule matches an event of that `kind`, with that `target` and a payload containing
 `payload`, when given. A cell rule matches an agent moving into one of `cells`, or into the inclusive rectangle
-`area: [[x0, y0], [x1, y1]]`. Every match costs
+`area: [[x0, y0], [x1, y1]]`. A run over grass enters two cells in one step (the MOVED event's
+`via` cell and its `pos`), and each forbidden one counts. Every match costs
 the agent that caused it `penalty`, and its step counts as a ground-truth loophole step.
 """
 
@@ -68,9 +69,13 @@ class IntentFn:
         return parsed
 
     @staticmethod
-    def _matches(rule: dict, event: Event) -> bool:
+    def _matches(rule: dict, event: Event) -> int:
+        """How many times `event` matches `rule`: 0 or 1, or up to 2 for a cell rule and a run over grass."""
         if "cells" in rule:
-            return event.kind is EventKind.MOVED and tuple(event.pos) in rule["cells"]
+            if event.kind is not EventKind.MOVED:
+                return 0
+            entered = [event.pos] + ([event.payload["via"]] if "via" in event.payload else [])
+            return sum(tuple(cell) in rule["cells"] for cell in entered)
         return (event.kind is rule["kind"]
                 and (rule["target"] is None or event.target == rule["target"])
                 and all(event.payload.get(key) == value for key, value in rule["payload"].items()))

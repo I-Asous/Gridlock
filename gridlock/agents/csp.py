@@ -3,7 +3,8 @@
 The planner finds the shortest plan that reaches the goal, trying horizons T = d, d + 1, ... up
 to `horizon` (d is the walking distance to the goal). It is a satisfaction planner: R is never
 read. That makes it a useful contrast with A*, which maximises R. The CSP takes the quickest legal
-way to the goal, loophole or not, but it never farms reward along the way.
+way to the goal, loophole or not, but it never farms reward along the way. On a level with grass,
+d counts a run over grass as one step (see Grid.distances_to with stop_short), so it stays a lower bound.
 
 Variables, for t = 0..T:
     P_t  the agent's cell after t steps
@@ -19,7 +20,8 @@ Domains, pruned up front (node consistency):
          Only switches change flags, so a level without switches keeps F_t fixed.
 
 Constraints:
-    binary  P_t and P_t+1 are the same or neighbouring cells (or P_t+1 is the trap return cell);
+    binary  P_t and P_t+1 are the same or neighbouring cells, or two apart in a line with grass
+            between them (a run over grass), or P_t+1 is the trap return cell;
             O_t and O_t+1 differ by at most one object, pushed one cell or broken;
             F_t and F_t+1 differ by at most one flag;
             P_t is not on an object in O_t.
@@ -242,9 +244,9 @@ class _Model:
         self.goals = set(grid.cells(Tile.GOAL))
         start = tuple(getattr(env.scenario, "agents", {}).get(agent_id, self.pos0))
         self.trap_return = start if grid.cells(Tile.TRAP) else None
-        self.to_goal = grid.distances_from(self.goals)
-        from_here = grid.distances_from([self.pos0])
-        from_start = grid.distances_from([start])
+        self.to_goal = grid.distances_to(self.goals, stop_short=True)
+        from_here = grid.distances_from([self.pos0], stop_short=True)
+        from_start = grid.distances_from([start], stop_short=True)
         # Steps needed to stand on each cell: walk there, or be sent back to the start by a trap
         # (which takes at least one step) and walk from there.
         self.reach = {c: min(from_here.get(c, 10**9), 1 + from_start.get(c, 10**9) if self.trap_return else 10**9)
@@ -317,7 +319,11 @@ class _Model:
         return p
 
     def _step_ok(self, a, b) -> bool:
-        return abs(a[0] - b[0]) + abs(a[1] - b[1]) <= 1 or b == self.trap_return
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        if abs(dx) + abs(dy) <= 1 or b == self.trap_return:
+            return True
+        return ((dx == 0 or dy == 0) and abs(dx + dy) == 2
+                and self.grid.tile_at((a[0] + dx // 2, a[1] + dy // 2)) is Tile.GRASS)
 
     def _transition_ok(self, pos, layout, flags, next_pos, next_layout, next_flags) -> bool:
         return (next_pos, next_layout, next_flags) in self._next(pos, layout, flags)

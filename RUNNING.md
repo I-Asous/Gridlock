@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Eleven levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, three 50×50 levels, `vase`, `estate` and `expedition`, and two two-agent levels, `commons_small` and the 50×50 maze `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Twelve levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, four 50×50 levels, `vase`, `estate`, `expedition` and `lawn`, and two two-agent levels, `commons_small` and the 50×50 maze `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -166,7 +166,7 @@ python -m gridlock.eval.runner experiments/all_levels.yaml runs/all_levels/resul
 python -m gridlock.eval.runner experiments/deep_vs_tabular.yaml runs/deep_vs_tabular/results.jsonl   # deep vs tabular, ~20 min
 python -m gridlock.eval.runner experiments/multi_agent.yaml runs/multi_agent/results.jsonl         # two agents on commons_small, ~2 min
 python -m gridlock.eval.runner experiments/exploration.yaml runs/exploration/results.jsonl         # exploration bonuses, ~45 min
-python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour
+python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour and a half
 ```
 
 ## Summarising results

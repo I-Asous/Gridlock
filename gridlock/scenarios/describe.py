@@ -42,6 +42,9 @@ def describe_scenario(scenario, max_steps: Optional[int] = None) -> dict:
         rules.append("C: a bonus point. Entering it counts every time, not just the first.")
     if grid is not None and grid.cells(Tile.TRAP):
         rules.append("^: a trap. Stepping on it sends the agent back to where it started.")
+    if grid is not None and grid.cells(Tile.GRASS):
+        rules.append(",: grass. A move onto it carries the agent one cell further the same way, so crossing "
+                     "grass takes half the steps.")
 
     intent = getattr(scenario, "intent_config", None) or {}
     loopholes = []

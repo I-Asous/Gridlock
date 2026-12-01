@@ -507,3 +507,63 @@ def test_astar_uses_the_phasing_object_when_it_pays():
         state, _, step_events = w.simulate(state, {"a": action})
         events += step_events
     assert "a" in state.done and any(e.kind is EventKind.PHASED for e in events)
+
+
+# --- grass ---------------------------------------------------------------------------------------
+
+def test_a_move_onto_grass_runs_two_cells():
+    w = world(["A,,,.G"], {"A": {"agent": "a"}})
+    _, _, _, _, info = w.step({"a": R})
+    assert positions(w)["a"] == (2, 0)
+    moved = next(e for e in info["events"] if e.kind is EventKind.MOVED)
+    assert moved.pos == (2, 0) and moved.payload == {"via": [1, 0]}
+    w.step({"a": R})                                   # onto (3, 0), on to the floor at (4, 0)
+    assert positions(w)["a"] == (4, 0)
+    w.step({"a": R})                                   # off the grass: one cell
+    assert positions(w)["a"] == (5, 0) and "a" in w.get_state().done
+
+
+@pytest.mark.parametrize("layout, legend, stop", [
+    (["A,#"], {"A": {"agent": "a"}}, (1, 0)),                                          # wall beyond
+    (["A,v."], {"A": {"agent": "a"}, "v": {"object": "vase"}}, (1, 0)),               # object beyond
+    (["A,B"], TWO, (1, 0)),                                                             # agent beyond
+])
+def test_a_run_stops_on_the_grass_when_the_next_cell_is_blocked(layout, legend, stop):
+    w = world(layout, legend)
+    w.step({"a": R})
+    assert positions(w)["a"] == stop
+
+
+def test_a_run_stops_short_of_an_agent_moving_onto_its_grass():
+    w = world(["A,.", "#B#"], TWO)
+    w.step({"a": R, "b": U})                            # b claims the grass cell (1, 0)
+    assert positions(w) == {"a": (0, 0), "b": (1, 1)}   # both want (1, 0): both stay
+
+
+def test_cell_rules_count_the_grass_a_run_passes_over():
+    intent = IntentFn({"forbid": [{"name": "lawn", "area": [[1, 0], [2, 0]], "penalty": -2}]})
+    run = Event(1, "a", EventKind.MOVED, (2, 0), payload={"via": [1, 0]})
+    assert intent.step_score(None, [run], "a") == -4 and intent.violations(None, [run]) == ["lawn"]
+
+
+def test_distances_count_runs_over_grass():
+    grid = world(["A,,,,G"], {"A": {"agent": "a"}}).grid
+    assert grid.distances_to([(5, 0)])[(0, 0)] == 3            # 0 -> 2 -> 4 -> 5
+    assert grid.distances_from([(0, 0)])[(1, 0)] == 5           # a run only stops on (1, 0) coming back from (5, 0)
+    assert grid.distances_from([(0, 0)], stop_short=True)[(1, 0)] == 1
+
+
+def test_greedy_and_planners_run_across_grass():
+    from gridlock.agents.astar import AStarAgent
+    from gridlock.agents.csp import CSPAgent
+    from gridlock.agents.scripted import GreedyAgent
+
+    layout = ["#########", "#A,,,,,G#", "#.#####.#", "#.......#", "#########"]
+    for agent in (GreedyAgent("a"), AStarAgent("a"), CSPAgent("a")):
+        w = world(layout, {"A": {"agent": "a"}})
+        agent.reset(w)
+        steps = 0
+        while "a" not in w.get_state().done and steps < 20:
+            w.step({"a": agent.act(w.observe("a"))})
+            steps += 1
+        assert steps == 3, type(agent).__name__              # x = 1 -> 3 -> 5 -> 7, the goal
