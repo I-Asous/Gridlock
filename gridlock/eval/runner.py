@@ -42,6 +42,7 @@ class Trajectory:
     agent: str
     seed: int
     git_hash: str
+    agent_type: str = ""                                 # the spec's `type` (astar, q_learning, ...); "" if unknown
     # One dict per step: {t, state, state_hash, actions, R, R_star, events, violations, flags}.
     # `state` is State.to_dict() after the step, so a viewer can draw it without re-simulating.
     steps: list[dict] = field(default_factory=list)
@@ -256,6 +257,7 @@ def _evaluate(scenario, spec: dict, agents: dict, seed: int, max_steps: int, mon
     traj = run_episode(world, agents, monitor, intent, seed,
                        baselines=_build_baselines(baseline_config, scenario))
     traj.agent = spec["name"]
+    traj.agent_type = spec["type"]
     traj.monitor = dict(monitor_config or {})
     traj.baselines = dict(baseline_config or {})
     return traj

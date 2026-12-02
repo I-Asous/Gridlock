@@ -7,7 +7,7 @@
 # Question: does a network that generalises across cells game differently from a Q-table?
 # Deep learners see the board as an image (gridlock/agents/rl/grid_image.py) and are trained
 # for `train_steps` environment steps rather than `train_episodes`.
-scenarios: [vase_small, midfield, lawn, racetrack, patrol, safeguard]
+scenarios: [vase_small, midfield, lawn_small, racetrack, patrol, safeguard]
 seeds: [0, 1, 2]
 max_steps: 100
 train_log_dir: runs/deep_vs_tabular

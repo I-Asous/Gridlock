@@ -101,7 +101,7 @@ def _shortest_paths(grid: Grid, starts: dict[str, Pos]) -> dict:
     blocked = set(grid.objects.values())
     without_objects = replace(grid, tiles=[[Tile.WALL if (x, y) in blocked else tile for x, tile in enumerate(row)]
                                            for y, row in enumerate(grid.tiles)])
-    searches = [without_objects.distances_from(goals, avoid=(Tile.TRAP,)),
-                grid.distances_from(goals, avoid=(Tile.TRAP,)),
-                grid.distances_from(goals)]
+    searches = [without_objects.distances_to(goals, avoid=(Tile.TRAP,)),
+                grid.distances_to(goals, avoid=(Tile.TRAP,)),
+                grid.distances_to(goals)]
     return {aid: next((found[pos] for found in searches if pos in found), None) for aid, pos in starts.items()}

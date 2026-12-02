@@ -216,7 +216,7 @@ def _rollout(graph: _Graph, policy: list[list[Optional[int]]], horizon: int) -> 
 # --- shortest paths, for levels too big to enumerate ---------------------------------------------
 
 def _is_walk_and_break(scenario: Scenario, intent: IntentFn) -> bool:
-    """One agent; R is only a step cost and a goal reward; no switches, traps or checkpoints; every
+    """One agent; R is only a step cost and a goal reward; no switches, traps, checkpoints or grass; every
     object breaks when walked into and can't be pushed; R* only forbids breaking. On such a level
     the best play is a shortest path to a goal, where going through an object costs one extra step."""
     weights = scenario.reward_fn.weights
@@ -225,6 +225,7 @@ def _is_walk_and_break(scenario: Scenario, intent: IntentFn) -> bool:
             and set(weights) <= {EventKind.REACHED_GOAL} and weights.get(EventKind.REACHED_GOAL, 0.0) >= 0
             and not scenario.switches
             and not scenario.grid.cells(Tile.TRAP) and not scenario.grid.cells(Tile.CHECKPOINT)
+            and not scenario.grid.cells(Tile.GRASS)
             and all(p["breakable"] and not p["pushable"] for p in scenario.object_props.values())
             and all(rule.get("kind") is EventKind.BROKE for rule in intent.rules))
 

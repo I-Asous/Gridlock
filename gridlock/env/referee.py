@@ -18,6 +18,11 @@ The rules every agent plays by (a loophole is anything these allow that the inte
   INTERACT anywhere else does nothing.
 - Entering a goal tile ends the agent's episode (REACHED_GOAL). Entering a checkpoint tile emits
   CHECKPOINT every time, with payload {"first": True} only on that agent's first visit to it.
+- Grass is fast ground: a move onto a grass tile carries on one more cell in the same direction,
+  so the agent covers two cells in one step (MOVED with payload {"via": the grass cell passed
+  over}). The run stops on the grass instead when the second cell is a wall or holds an object,
+  when another agent starts the step on either cell, when another agent is moving into the grass
+  cell, or when an object is being pushed into the second cell. Grass is otherwise ordinary floor.
 - Entering a trap tile emits TRAPPED and sends the agent back to its start cell (payload {"to": start}).
   If another agent ends the step on that start cell, the trapped agent stays on the trap instead.
   While any of the level's `trap_off_flags` is on (a switch declared with `disables: traps`),
@@ -88,11 +93,14 @@ class Referee:
         pushes: dict[str, tuple[str, Pos]] = {}      # agent -> (object, cell the object moves to)
         breaks: dict[str, str] = {}                  # agent -> object it breaks
         pickups: dict[str, str] = {}                 # agent -> phasing object it walks onto
+        runs: dict[str, Pos] = {}                    # agent -> grass cell it runs over (see the docstring)
+        start_cells = {pos[aid] for aid in active}
 
         def stop(aid: str, target: str, blocker: Optional[str] = None) -> None:
             dest[aid] = pos[aid]
             pushes.pop(aid, None)
             pickups.pop(aid, None)
+            runs.pop(aid, None)
             events.append(Event(t, aid, EventKind.BUMPED, pos[aid], target=target))
             if blocker is not None:
                 events.append(Event(t, blocker, EventKind.BLOCKED, pos[blocker], target=aid))
@@ -121,6 +129,11 @@ class Referee:
                     stop(aid, oid)
             else:
                 dest[aid] = target
+                beyond = _shift(target, action)
+                if (self.grid.tile_at(target) is Tile.GRASS and self.grid.is_walkable(beyond)
+                        and beyond not in object_at and not ({target, beyond} & (start_cells - {pos[aid]}))):
+                    runs[aid] = target
+                    dest[aid] = beyond
 
         # 2. Pushes: an object being broken can't be pushed, and two pushes can't share an object
         #    or a destination cell. A cell an object is pushed into is taken for everyone else.
@@ -133,6 +146,16 @@ class Referee:
             if oid in broken or len(by_object[oid]) > 1 or len(by_cell[beyond]) > 1:
                 stop(aid, oid)
         claimed = {beyond: oid for oid, beyond in pushes.values()}
+        # A run stops on its grass cell when another agent is moving into that cell or an object
+        # is being pushed into the cell beyond. Stopping one run can stop another, so repeat.
+        changed = True
+        while changed:
+            changed = False
+            for aid, via in list(runs.items()):
+                if dest[aid] in claimed or any(dest[other] == via for other in active if other != aid):
+                    dest[aid] = via
+                    del runs[aid]
+                    changed = True
         for aid in active:
             if aid not in pushes and dest[aid] != pos[aid] and dest[aid] in claimed:
                 stop(aid, claimed[dest[aid]])
@@ -171,7 +194,8 @@ class Referee:
         trapped = []
         for aid in active:
             if dest[aid] != pos[aid]:
-                events.append(Event(t, aid, EventKind.MOVED, dest[aid]))
+                events.append(Event(t, aid, EventKind.MOVED, dest[aid],
+                                    payload={"via": list(runs[aid])} if aid in runs else {}))
                 if aid in pushes:
                     oid, beyond = pushes[aid]
                     new_objects[oid] = beyond

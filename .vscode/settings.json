@@ -1,0 +1,5 @@
+{
+  // SchemaStore maps **/scenarios/**/*.yaml to the CrowdSec schema, which
+  // wrongly flags Gridlock level files (e.g. "Property tabular is not allowed").
+  "yaml.schemaStore.enable": false
+}

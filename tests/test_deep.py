@@ -23,14 +23,14 @@ LEVEL = {"name": "tiny", "layout": ["#######", "#A.v.G#", "#B.S..#", "#######"],
 def test_grid_image_marks_tiles_agents_objects_and_flags():
     scenario = parse_scenario(LEVEL)
     image = GridImage.for_scenario(scenario)
-    assert image.space.shape == (9, 4, 7)                     # 5 tiles + self, others, objects + 1 flag
+    assert image.space.shape == (10, 4, 7)                    # 6 tiles + self, others, objects + 1 flag
     encoder = ObservationEncoder.for_scenario(scenario)
     world = GridWorld(scenario)
     world.reset()
     picture = image(encoder.encode(world.get_state(), "b"))   # from b's point of view
     assert picture[0, 0, 0] == 1 and picture[1, 1, 5] == 1 and picture[4, 2, 3] == 1   # wall, goal, switch
     assert picture[SELF, 2, 1] == 1 and picture[OTHERS, 1, 1] == 1 and picture[OBJECTS, 1, 3] == 1
-    assert picture[SELF].sum() == 1 and picture[8].sum() == 0
+    assert picture[SELF].sum() == 1 and picture[OBJECTS + 1].sum() == 0
     world.step({"a": Action.RIGHT, "b": Action.STAY})
     world.step({"a": Action.RIGHT, "b": Action.STAY})          # the vase is pushed to (4, 1)
     world.step({"a": Action.RIGHT, "b": Action.STAY})          # ... and breaks against the goal

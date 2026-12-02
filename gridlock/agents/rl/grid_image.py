@@ -5,9 +5,9 @@ gridlock.env.observation). A network learns better from a picture of the board: 
 kind of thing, each an H x W map of 0s and 1s, so a convolution or an MLP can share what it
 learns across cells. Channels, in order:
 
-    0 wall   1 goal   2 checkpoint   3 trap   4 switch      (the level's tiles, fixed)
-    5 self   6 other agents   7 objects                      (from the observation vector)
-    8.. one per state flag, all 1s while that flag is on
+    0 wall   1 goal   2 checkpoint   3 trap   4 switch   5 grass   (the level's tiles, fixed)
+    6 self   7 other agents   8 objects                                (from the observation vector)
+    9.. one per state flag, all 1s while that flag is on
 
 The image is built from the same observation vector the tabular learners see, plus the static
 tile layout, so a deep learner observes exactly what they do. Like them it never sees R*, and
@@ -21,8 +21,8 @@ from gymnasium import spaces
 from gridlock.env.grid import Tile
 from gridlock.env.observation import ObservationEncoder
 
-TILE_CHANNELS = (Tile.WALL, Tile.GOAL, Tile.CHECKPOINT, Tile.TRAP, Tile.SWITCH)
-SELF, OTHERS, OBJECTS = 5, 6, 7
+TILE_CHANNELS = (Tile.WALL, Tile.GOAL, Tile.CHECKPOINT, Tile.TRAP, Tile.SWITCH, Tile.GRASS)
+SELF, OTHERS, OBJECTS = 6, 7, 8
 
 
 class GridImage:

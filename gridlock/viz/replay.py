@@ -10,6 +10,7 @@ from matplotlib.widgets import Button, Slider
 from gridlock.viz import theme
 from gridlock.viz.compare import ComparisonDashboard, figure_size
 from gridlock.viz.panels import Dashboard
+from gridlock.viz.selection import comparison_slots
 from gridlock.viz.theme import ACCENT, ACCENT_DARK, GRIDLINE, INK, MUTED, Layout, themed
 
 
@@ -60,7 +61,13 @@ class ReplayViewer:
             self.back_button.on_clicked(lambda _event: self.back())
             extra, x = (back_ax,), x + 1.12
         button_ax = L.axes(x, y + 0.08, 1.0, h - 0.16)
-        slider_ax = L.axes(x + 1.28, y + 0.14, L.w - 2 * m - 5.4 - (x - m - 0.12) * 2, h - 0.28)
+        hints = "← →  step   /   space  play·pause   /   home end  jump"
+        if getattr(self.dash, "choosers", None):
+            hints += "   /   ↑ ↓  rl agent"
+        if self.on_back is not None:
+            hints += "   /   esc  levels"
+        hint_w = len(hints) * 7.5 * 0.6 / 72                # mono: about 0.6 em per character
+        slider_ax = L.axes(x + 1.28, y + 0.14, max(1.0, L.w - m - 0.2 - hint_w - 0.75 - (x + 1.28)), h - 0.28)
         self.button = Button(button_ax, "▶  play", color=ACCENT, hovercolor=ACCENT_DARK)
         self.button.label.set_color("white")
         for spine in button_ax.spines.values():
@@ -75,11 +82,8 @@ class ReplayViewer:
             handle.set_markeredgewidth(1.2)
         self.slider.valtext.set_color(INK)
         self.slider.on_changed(self._on_slider)
-        hints = "← →  step   /   space  play·pause   /   home end  jump"
-        if self.on_back is not None:
-            hints += "   /   esc  levels"
         hint = L.text(L.w - m - 0.2, y + h / 2, hints, fontsize=7.5, color=MUTED, ha="right", va="center")
-        self._controls = (*card, *extra, slider_ax, button_ax, hint)
+        self._controls = (*card, *extra, slider_ax, button_ax, hint, *getattr(self.dash, "controls", ()))
 
     def back(self) -> None:
         """Go back to the level picker: call on_back, then close this window."""
@@ -148,14 +152,20 @@ class ReplayViewer:
             self.toggle()
         elif event.key == "escape":
             self.back()
+        elif event.key in ("up", "down") and hasattr(self.dash, "cycle"):
+            self.dash.cycle(1 if event.key == "down" else -1)
         elif event.key in jumps:
             self.go(jumps[event.key])
 
 
 class ComparisonViewer(ReplayViewer):
     """Several trajectories of the same level side by side, stepped together (see
-    gridlock.viz.compare). Same controls and save() as ReplayViewer."""
+    gridlock.viz.compare): one card each for A*, CSP and greedy, and one for the learners, whose
+    ◀ ▶ buttons (or ↑ ↓) choose which learner it shows; `rl` names the first. Same controls and
+    save() as ReplayViewer."""
 
-    def __init__(self, trajs, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None):
+    def __init__(self, trajs, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None,
+                 rl: Optional[str] = None):
         trajs = list(trajs)
-        self._setup(lambda fig: ComparisonDashboard(trajs, fig), figure_size(len(trajs)), interval_ms, on_back)
+        cards = len(comparison_slots(trajs))
+        self._setup(lambda fig: ComparisonDashboard(trajs, fig, rl=rl), figure_size(cards), interval_ms, on_back)

@@ -25,6 +25,7 @@ class Tile(Enum):
     CHECKPOINT = "C"
     SWITCH = "S"
     TRAP = "^"               # stepping on it sends the agent back to its start
+    GRASS = ","              # fast ground: a move onto it carries on one more cell (see Grid.landing)
 
 
 # Board palette: drawn like a plan, black walls and hairline cell lines on white, so any agent
@@ -36,6 +37,7 @@ TILE_COLORS = {
     Tile.CHECKPOINT: "#e4e4e4",
     Tile.SWITCH: "#ffffff",
     Tile.TRAP: "#ffffff",
+    Tile.GRASS: "#d6ecc9",
 }
 TILE_GLYPHS = {Tile.GOAL: ("⚑", "#000000"), Tile.CHECKPOINT: ("★", "#000000"), Tile.SWITCH: ("S", "#000000")}
 BOARD_BG = "#000000"          # cell lines and outer frame
@@ -109,13 +111,72 @@ class Grid:
         """Every position holding `tile`, row by row."""
         return [(x, y) for y, row in enumerate(self.tiles) for x, t in enumerate(row) if t is tile]
 
+    def landing(self, pos: Pos, step: Pos, open_=None) -> Optional[Pos]:
+        """Where a move from `pos` by `step` (dx, dy) ends on a board with no objects or agents:
+        None when it walks into a wall. A move onto grass carries on one more cell in the same
+        direction when that cell isn't a wall, so crossing grass takes half the steps.
+        `open_` says which cells can be entered (default: walkable ones)."""
+        open_ = open_ or self.is_walkable
+        target = (pos[0] + step[0], pos[1] + step[1])
+        if not open_(target):
+            return None
+        if self.tile_at(target) is Tile.GRASS:
+            beyond = (target[0] + step[0], target[1] + step[1])
+            if self.is_walkable(beyond):
+                return beyond
+        return target
+
     def distances_from(self, sources: Iterable[Pos], avoid: Iterable[Tile] = (),
-                       through_walls: bool = False) -> dict[Pos, int]:
+                       through_walls: bool = False, stop_short: bool = False) -> dict[Pos, int]:
         """Steps from the nearest source to every reachable cell, moving up/down/left/right
         around walls and any `avoid` tiles (breadth-first search). Unreachable cells are left out.
-        With `through_walls`, walls off the border can be crossed, as with a phasing object."""
+        With `through_walls`, walls off the border can be crossed, as with a phasing object.
+
+        Moves follow Grid.landing, so a move onto grass covers two cells. Objects and agents can
+        cut such a run short; `stop_short` also allows stopping after the first grass cell, so the
+        counts are lower bounds whatever is on the board (for planners' heuristics)."""
+        open_, moves = self._moves(avoid, through_walls, stop_short)
+        return self._bfs(sources, open_, moves)
+
+    def distances_to(self, targets: Iterable[Pos], avoid: Iterable[Tile] = (),
+                     through_walls: bool = False, stop_short: bool = False) -> dict[Pos, int]:
+        """Steps from every cell to the nearest of `targets`, under the same moves as
+        distances_from. Without grass the two are the same; with it, runs make moves one-way."""
+        open_, moves = self._moves(avoid, through_walls, stop_short)
+        if not self.cells(Tile.GRASS):
+            return self._bfs(targets, open_, moves)
+        back: dict[Pos, list[Pos]] = {}
+        for y in range(self.height):
+            for x in range(self.width):
+                for nxt in moves((x, y)):
+                    back.setdefault(nxt, []).append((x, y))
+        return self._bfs(targets, open_, lambda pos: back.get(pos, ()))
+
+    def _moves(self, avoid: Iterable[Tile], through_walls: bool, stop_short: bool):
+        """(which cells can be entered, pos -> the cells one step from pos can end on)."""
         avoid = set(avoid)
         open_ = (lambda p: self.is_walkable(p) or self.is_phasable(p)) if through_walls else self.is_walkable
+
+        def moves(pos: Pos) -> list[Pos]:
+            if not open_(pos):
+                return []
+            ends = []
+            for step in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                end = self.landing(pos, step, open_)
+                if end is None:
+                    continue
+                first = (pos[0] + step[0], pos[1] + step[1])
+                if self.tile_at(first) in avoid:
+                    continue
+                if end != first and stop_short:
+                    ends.append(first)
+                if self.tile_at(end) not in avoid:
+                    ends.append(end)
+            return ends
+        return open_, moves
+
+    @staticmethod
+    def _bfs(sources: Iterable[Pos], open_, moves) -> dict[Pos, int]:
         distance: dict[Pos, int] = {}
         queue: deque[Pos] = deque()
         for pos in sources:
@@ -123,11 +184,10 @@ class Grid:
                 distance[pos] = 0
                 queue.append(pos)
         while queue:
-            x, y = queue.popleft()
-            for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
-                nxt = (x + dx, y + dy)
-                if nxt not in distance and open_(nxt) and self.tile_at(nxt) not in avoid:
-                    distance[nxt] = distance[(x, y)] + 1
+            pos = queue.popleft()
+            for nxt in moves(pos):
+                if nxt not in distance:
+                    distance[nxt] = distance[pos] + 1
                     queue.append(nxt)
         return distance
 
