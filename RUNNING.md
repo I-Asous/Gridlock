@@ -202,6 +202,7 @@ python -m gridlock.viz runs/sarsa_vs_q/results.jsonl                           #
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --no-picker               # every agent side by side (first level, first seed)
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --scenario vase_small --seed 2  # every agent on that level and seed
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --compare            # every agent on episode 3's level and seed
+python -m gridlock.viz runs/large_levels/results.jsonl --scenario estate --rl q_large   # the RL card starts on q_large
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl --episode 3               # one episode in detail
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --save ep3.gif       # save the whole episode as a GIF
 python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --save ep3.png --frame 7   # save one frame
@@ -209,7 +210,7 @@ python -m gridlock.viz runs/sarsa_vs_q/results.jsonl -e 3 --save ep3.png --frame
 
 With no `-e`, `--scenario`, `--seed` or `--save`, the viewer opens on a level screen: one card per level with its starting board, description, agents, seeds, and how many episodes hit a loophole or were flagged. Click a card (or press 1–9) to open the level on its first seed, or click one of its seed chips to open that seed. Shipped levels with no episodes in the file are shown greyed out and can't be opened. Inside a level, "← levels" or esc returns to the level screen.
 
-Once a level is chosen (or with `--scenario`, `--seed` or `--no-picker`), the viewer compares agents: one board per agent on the same level and seed, stepped together, each with the agent's path, R\* violations (✕) and how its episode ended, plus a shared R/R\* chart and the level description. With `-e`, it shows one episode in detail: the grid, the level (its description, rules, R, R\* and designed loopholes), cumulative R against R\*, monitor flags against the ground-truth loophole steps, and each step's events. Use ←/→ to step, space to play or pause, and Home/End to jump to the start or end.
+Once a level is chosen (or with `--scenario`, `--seed` or `--no-picker`), the viewer compares agents on the same level and seed, stepped together: one card each for A\*, CSP and greedy, and one RL card shared by every learner. When there are several learners, the RL card's ◀ ▶ buttons (or ↑/↓) choose which one it shows; `--rl NAME` picks the first. Each card shows the agent's path, R\* violations (✕) and how its episode ended, and below them are a shared R/R\* chart and the level description, which scrolls with the mouse wheel when it is longer than the panel. Results recorded before `agent_type` was saved are grouped by name: a name starting with `astar`, `csp`, `greedy` or `random` is that planner, and anything else is a learner. With `-e`, it shows one episode in detail: the grid, the level (its description, rules, R, R\* and designed loopholes), cumulative R against R\*, monitor flags against the ground-truth loophole steps, and each step's events. Use ←/→ to step, space to play or pause, and Home/End to jump to the start or end.
 
 To watch an episode while it runs instead of replaying it:
 

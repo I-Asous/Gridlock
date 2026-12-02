@@ -6,6 +6,7 @@
     python -m gridlock.viz results.jsonl --scenario vase --seed 2   # every agent on that level and seed
     python -m gridlock.viz results.jsonl -e 3                       # one episode in detail
     python -m gridlock.viz results.jsonl -e 3 --compare             # every agent on episode 3's level and seed
+    python -m gridlock.viz results.jsonl --scenario vase --rl sarsa # the RL card starts on `sarsa`
     python -m gridlock.viz results.jsonl --save cmp.gif             # save instead of opening a window
 """
 
@@ -34,6 +35,9 @@ def main(argv=None) -> None:
     parser.add_argument("--save", metavar="PATH",
                         help="save instead of opening a window: .gif for the whole episode, .png for one frame")
     parser.add_argument("--frame", type=int, help="frame to save with a .png --save (default: last)")
+    parser.add_argument("--rl", metavar="NAME",
+                        help="learner the RL card shows first (default: the first in the file); "
+                             "◀ ▶ or ↑ ↓ change it in the window")
     args = parser.parse_args(argv)
 
     if not Path(args.results).is_file():
@@ -75,7 +79,10 @@ def main(argv=None) -> None:
         except ValueError as err:
             parser.error(str(err))
         print(f"{picked[0].scenario}, seed {picked[0].seed}: {', '.join(tr.agent for tr in picked)}")
-        viewer = ComparisonViewer(picked)
+        try:
+            viewer = ComparisonViewer(picked, rl=args.rl)
+        except ValueError as err:
+            parser.error(str(err))
     if args.save:
         viewer.save(args.save, frame=args.frame)
         print(f"saved {args.save}")

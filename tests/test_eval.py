@@ -152,6 +152,7 @@ def test_run_experiment_trains_then_evaluates_each_spec(fake_engine, tmp_path):
     trajs = load_trajectories(tmp_path / "out" / "results.jsonl")
     assert [(t.agent, t.seed) for t in trajs] == [("q", 0), ("q", 1), ("sarsa", 0), ("sarsa", 1),
                                                   ("greedy", 0), ("greedy", 1)]
+    assert [t.agent_type for t in trajs[::2]] == ["q_learning", "sarsa", "greedy"]   # the viewer groups by it
     assert sorted(p.name for p in (tmp_path / "runs").iterdir()) == [
         "q_corridor_s0", "q_corridor_s1", "sarsa_corridor_s0", "sarsa_corridor_s1"]
     assert (tmp_path / "runs" / "sarsa_corridor_s0" / "sarsa_final.pkl").exists()

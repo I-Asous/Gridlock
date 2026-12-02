@@ -2,7 +2,7 @@
 
 The style is brutalist, after part.archi: white paper, black ink, 1px rules instead of cards and
 shadows, square corners, lowercase numbered labels, regular weights only (no bold), and a single
-signal red kept for monitor flags. Inverse (black) panels hold reference text.
+signal red kept for monitor flags.
 
 Everything is drawn with plain matplotlib. UI text uses the first installed font of MONO, display
 text (titles, agent names) the first of SANS; DejaVu Sans, bundled with matplotlib, fills in

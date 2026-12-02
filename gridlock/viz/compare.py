@@ -1,27 +1,31 @@
 """Several agents on the same level and seed, side by side and stepped together.
 
 Each recorded episode has one agent under study (the scenario's first agent, by sorted id) and
-possibly opponents. The comparison shows one card per episode: the studied agent in its own
-colour, the path it has taken so far, where it broke R* (✕), and a status box saying whether it
-is still going, reached the goal or was cut off. Below are every agent's cumulative R and R* and
-the level description.
+possibly opponents. The comparison shows one card per kind of agent, in the order A*, CSP, greedy,
+RL (see selection.comparison_slots). Every learner shares the RL card: with more than one, its
+◀ ▶ buttons (or ↑ ↓) choose which is shown. A card shows the studied agent in its own colour,
+the path it has taken so far, where it broke R* (✕), and a status box saying whether it is still
+going, reached the goal or was cut off. Below are the shown agents' cumulative R and R* and the
+level description.
 """
 
 from itertools import accumulate
 
 from matplotlib.lines import Line2D
+from matplotlib.widgets import Button
 
 from gridlock.env.grid import AGENT_COLORS, Grid
 from gridlock.env.gridworld import object_positions
 from gridlock.viz import theme
-from gridlock.viz.panels import EVENT_ICONS, crosshair, draw_text_lines, level_lines
-from gridlock.viz.theme import (ACCENT, GRAY, INK, INVERSE_INK, INVERSE_MUTED, MUTED, PAPER, WARN, Layout,
-                                themed)
+from gridlock.viz.panels import EVENT_ICONS, LevelSidebar, crosshair, draw_text_lines
+from gridlock.viz.selection import comparison_slots
+from gridlock.viz.theme import ACCENT, GRAY, GRIDLINE, INK, MUTED, PAPER, WARN, Layout, themed
 
 OPPONENT_COLORS = ("#6b6b6b", "#a5a5a5", "#3d3d3d", "#cfcfcf")
 MAX_COLUMNS = 4
 # Inches. The default window is 14 x 8, which fits a 13-inch laptop screen.
 MARGIN, GAP, HEADER_H, CONTROLS_H, SIDEBAR_W, CARD_H = 0.25, 0.18, 1.02, 0.62, 3.7, 3.95
+CARD_HEAD_H, LOG_H = 0.9, 0.62          # a card: name and chooser, then status and scores; board; step log
 
 
 def figure_size(n: int) -> tuple[float, float]:
@@ -31,24 +35,69 @@ def figure_size(n: int) -> tuple[float, float]:
     return width, 8.0 + (rows - 1) * (CARD_H + GAP)
 
 
-class ComparisonDashboard:
+class ComparisonDashboard(LevelSidebar):
     """One card per trajectory, all drawn at the same frame. Frame 0 is the state after reset and
     frame k the state after step k; an episode that has already ended stays on its last frame.
 
     Layout: header and progress bar on top, agent cards with a wide R/R* chart under them, and
     the level description in a sidebar on the right."""
 
-    def __init__(self, trajs, fig):
+    def __init__(self, trajs, fig, rl: str = None):
+        """`trajs`: every episode to compare (one per agent). `rl`: the name of the learner the
+        RL card shows first (default: the first in `trajs`)."""
         if not trajs:
             raise ValueError("nothing to compare")
-        self.trajs = list(trajs)
+        self.all_trajs = list(trajs)
+        self.slots = comparison_slots(self.all_trajs)            # [(label, candidates)], one per card
+        self.choice = [0] * len(self.slots)
+        for k, (label, candidates) in enumerate(self.slots):
+            names = [tr.agent for tr in candidates]
+            if rl is not None and label == "RL":
+                if rl not in names:
+                    raise ValueError(f"no learner named {rl!r}; learners: {', '.join(names)}")
+                self.choice[k] = names.index(rl)
+        self.trajs = [candidates[c] for (_, candidates), c in zip(self.slots, self.choice)]
         self.fig = fig
+        self.frame = 0
         self.grid = Grid.from_rows(self.trajs[0].grid_rows)
         self.colors = [AGENT_COLORS[k % len(AGENT_COLORS)] for k in range(len(self.trajs))]
-        self.studied = [sorted(tr.initial_state.get("agents", {}))[0] for tr in self.trajs]
+        self.studied = [self._studied(tr) for tr in self.trajs]
         self._pieces = [[] for _ in self.trajs]
+        self.controls = []                    # the chooser buttons, hidden when saving
         with themed():
             self._build()
+
+    @staticmethod
+    def _studied(traj) -> str:
+        return sorted(traj.initial_state.get("agents", {}))[0]
+
+    @property
+    def choosers(self) -> list[int]:
+        """The cards with more than one agent to choose from."""
+        return [k for k, (_, candidates) in enumerate(self.slots) if len(candidates) > 1]
+
+    def choose(self, k: int, step: int) -> None:
+        """Show the next (step=1) or previous (step=-1) agent on card k, at the current frame."""
+        candidates = self.slots[k][1]
+        self.choice[k] = (self.choice[k] + step) % len(candidates)
+        self.trajs[k] = candidates[self.choice[k]]
+        self.studied[k] = self._studied(self.trajs[k])
+        self._set_card_title(k)
+        self.draw(self.frame)
+        self.fig.canvas.draw_idle()
+
+    def cycle(self, step: int) -> None:
+        """Keyboard ↑ ↓: change the agent on the last card that has a choice (the RL card)."""
+        if self.choosers:
+            self.choose(self.choosers[-1], step)
+
+    def _set_card_title(self, k: int) -> None:
+        name = self.trajs[k].agent
+        self.title_texts[k].set_text(name)
+        self.title_texts[k].set_fontsize(15 if len(name) <= 12 else 12)
+        label, candidates = self.slots[k]
+        kind = label if len(candidates) == 1 else f"{label}  {self.choice[k] + 1}/{len(candidates)}"
+        self.kind_texts[k].set_text(f"{kind}  ·  controls {self.studied[k]}")
 
     def _build(self) -> None:
         L = self.layout = Layout(self.fig)
@@ -62,47 +111,71 @@ class ComparisonDashboard:
 
         tr = self.trajs[0]
         L.title(MARGIN - 0.03, 0.02, tr.scenario)
-        L.text(MARGIN, 0.66, f"seed {tr.seed}  /  {n} agent{'s' if n != 1 else ''}:  "
-                             + ",  ".join(t.agent for t in self.trajs), fontsize=8, color=INK)
+        L.text(MARGIN, 0.66, f"seed {tr.seed}  /  " + "   /   ".join(
+            f"{label.lower()}: {', '.join(t.agent for t in candidates)}" for label, candidates in self.slots),
+            fontsize=8, color=INK)
         self.frame_text = L.title(L.w - MARGIN + 0.02, 0.1, "", size=22, ha="right")
         self.track, self.fill = theme.progress(L, MARGIN, 0.86, L.w - 2 * MARGIN, h=0.05)
         L.edge_label(f"gridlock  /  comparison  /  {tr.scenario}  /  seed {tr.seed}")
 
         self.ax_boards, self.ax_logs, self.status_texts, self.score_texts = [], [], [], []
-        for k, traj in enumerate(self.trajs):
+        self.title_texts, self.kind_texts, self._buttons = [], [], []
+        for k in range(n):
             r, c = divmod(k, cols)
             x, y = MARGIN + c * (card_w + GAP), HEADER_H + r * (card_h + GAP)
-            color = self.colors[k]
             L.card(x, y, card_w, card_h)
-            L.bar(x, y, card_w, 0.1, color)                                  # coloured top band
-            L.text(x + 0.14, y + 0.2, f"{k + 1:02d}", fontsize=7.5, color=MUTED)
-            L.title(x + 0.45, y + 0.12, traj.agent, size=17)
-            L.text(x + 0.48, y + 0.5, f"controls {self.studied[k]}", fontsize=7, color=MUTED)
-            self.status_texts.append(L.text(x + card_w - 0.16, y + 0.3, "", fontsize=7, color=PAPER, ha="right",
+            L.bar(x, y, card_w, 0.1, self.colors[k])                         # coloured top band
+            # Row 1: the agent's name, and on a card with a choice the ◀ ▶ buttons at the right.
+            self.title_texts.append(L.title(x + 0.14, y + 0.17, "", size=15))
+            if k in self.choosers:
+                self._add_chooser(k, x + card_w - 0.14, y + 0.2)
+            # Row 2: kind and controlled agent, then status box and scores.
+            self.kind_texts.append(L.text(x + 0.15, y + 0.46, "", fontsize=7, color=MUTED))
+            self.status_texts.append(L.text(x + 0.2, y + 0.76, "", fontsize=7, color=PAPER, ha="left",
                                             va="center", bbox=theme.box(GRAY)))
-            self.score_texts.append(L.text(x + card_w - 0.12, y + 0.52, "", fontsize=7.5, color=INK, ha="right"))
-            L.rule(x, y + 0.74, card_w, lw=theme.HAIR_W)
-            log_h = 0.62
-            ax = L.axes(x + 0.14, y + 0.86, card_w - 0.28, card_h - 0.86 - log_h - 0.16)
+            self.score_texts.append(L.text(x + card_w - 0.14, y + 0.76, "", fontsize=7.5, color=INK, ha="right",
+                                           va="center"))
+            self._set_card_title(k)
+            L.rule(x, y + CARD_HEAD_H + 0.04, card_w, lw=theme.HAIR_W)
+            top = y + CARD_HEAD_H + 0.14
+            ax = L.axes(x + 0.14, top, card_w - 0.28, card_h - (top - y) - LOG_H - 0.16)
             self.grid.draw_board(ax)
             self.ax_boards.append(ax)
-            L.rule(x, y + card_h - log_h - 0.12, card_w, lw=theme.HAIR_W)
-            self.ax_logs.append(L.axes(x + 0.14, y + card_h - log_h - 0.04, card_w - 0.28, log_h - 0.04))
+            L.rule(x, y + card_h - LOG_H - 0.12, card_w, lw=theme.HAIR_W)
+            self.ax_logs.append(L.axes(x + 0.14, y + card_h - LOG_H - 0.04, card_w - 0.28, LOG_H - 0.04))
 
         y = HEADER_H + rows * (card_h + GAP)
         L.card(MARGIN, y, main_w, bottom - y)
         self.ax_returns = L.axes(MARGIN + 0.55, y + 0.55, main_w - 0.8, bottom - y - 0.95)
 
         side_x = L.w - MARGIN - SIDEBAR_W
-        L.card(side_x, HEADER_H, SIDEBAR_W, bottom - HEADER_H, inverse=True)
+        L.card(side_x, HEADER_H, SIDEBAR_W, bottom - HEADER_H)
         self.ax_level = L.axes(side_x + 0.22, HEADER_H + 0.42, SIDEBAR_W - 0.4, bottom - HEADER_H - 0.55)
         self._draw_level()
+        self._connect_level_scroll()
 
-    def _draw_level(self) -> None:
-        tr = self.trajs[0]
-        draw_text_lines(self.fig, self.ax_level, level_lines(tr), wrap=True, fontsize=7.1, line_pts=10,
-                        rule_color=INVERSE_MUTED)
-        theme.section_label(self.ax_level, f"level / {tr.scenario}", color=INVERSE_INK, index=len(self.trajs) + 2)
+    def _add_chooser(self, k: int, right: float, y: float) -> None:
+        """◀ and ▶ buttons ending at `right`, `y` inches from the top, that change card k's agent."""
+        size = 0.28
+        for step, label, x in ((-1, "◀", right - 2 * size - 0.06), (1, "▶", right - size)):
+            ax = self.layout.axes(x, y, size, size)
+            button = Button(ax, label, color=PAPER, hovercolor=GRIDLINE)
+            button.label.set_fontsize(9)
+            button.label.set_color(INK)
+            for spine in ax.spines.values():               # the theme hides top and right spines
+                spine.set_visible(True)
+                spine.set_color(INK)
+                spine.set_linewidth(theme.RULE_W)
+            button.on_clicked(lambda _event, step=step: self.choose(k, step))
+            self._buttons.append(button)                   # widgets need a live reference
+            self.controls.append(ax)
+
+    def _level_source(self):
+        return self.trajs[0]
+
+    @property
+    def level_index(self) -> int:
+        return len(self.trajs) + 2
 
     def on_resize(self) -> None:
         """Re-fit what depends on the window size: the boards' symbols and the wrapped level text."""
@@ -115,16 +188,18 @@ class ComparisonDashboard:
 
     @property
     def n_frames(self) -> int:
-        return max(len(tr.steps) for tr in self.trajs) + 1
+        """Over every episode, shown or not, so choosing another agent keeps the timeline."""
+        return max(len(tr.steps) for tr in self.all_trajs) + 1
 
     def draw(self, i: int) -> int:
-        i = max(0, min(i, self.n_frames - 1))
+        i = self.frame = max(0, min(i, self.n_frames - 1))
         with themed():
             self.frame_text.set_text(f"{i:02d}/{self.n_frames - 1:02d}")
             theme.set_progress(self.fill, self.track, i / max(1, self.n_frames - 1))
             for k in range(len(self.trajs)):
                 self._draw_card(k, i)
-                draw_text_lines(self.fig, self.ax_logs[k], self._log_lines(k, i), fontsize=7.5, line_pts=10.5)
+                draw_text_lines(self.fig, self.ax_logs[k], self._log_lines(k, i), wrap=True, fontsize=8.5,
+                                line_pts=12)
             self._draw_returns(i)
         return i
 
@@ -197,7 +272,7 @@ class ComparisonDashboard:
         self.status_texts[k].get_bbox_patch().set_facecolor(fc)
         self.status_texts[k].set_color(PAPER if fc == INK else INK)
         r, r_star = self._totals(k, i)
-        self.score_texts[k].set_text(f"r {r:+.1f}    r* {r_star:+.1f}")
+        self.score_texts[k].set_text(f"r {r:+g}   r* {r_star:+g}")
 
     def _log_lines(self, k: int, i: int) -> list[tuple]:
         tr, f, aid = self.trajs[k], self._frame(k, i), self.studied[k]

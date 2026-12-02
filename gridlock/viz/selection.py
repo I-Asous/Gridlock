@@ -27,6 +27,31 @@ def pick_comparison(trajectories, scenario=None, seed=None) -> list:
     return list(picked.values())
 
 
+PLANNER_KINDS = ("astar", "csp", "greedy", "random")
+# The comparison's cards, left to right: (kind, label). Every learner shares the "rl" card.
+SLOTS = (("astar", "A*"), ("csp", "CSP"), ("greedy", "greedy"), ("rl", "RL"), ("random", "random"))
+
+
+def agent_kind(traj) -> str:
+    """"astar", "csp", "greedy", "random" or "rl" (any learner). Uses the recorded agent_type;
+    results recorded before that field existed fall back to the agent's name (a name starting
+    with astar, csp, greedy or random is that planner, anything else a learner)."""
+    kind = getattr(traj, "agent_type", "") or ""
+    if not kind:
+        name = traj.agent.lower()
+        kind = next((planner for planner in PLANNER_KINDS if name.startswith(planner)), "rl")
+    return kind if kind in PLANNER_KINDS else "rl"
+
+
+def comparison_slots(trajectories) -> list[tuple[str, list]]:
+    """The trajectories grouped into the comparison's cards, in SLOTS order: (label, candidates),
+    one card per kind present. A card with several candidates lets the viewer choose among them."""
+    groups = {}
+    for tr in trajectories:
+        groups.setdefault(agent_kind(tr), []).append(tr)
+    return [(label, groups[kind]) for kind, label in SLOTS if kind in groups]
+
+
 def level_entries(trajectories, include_shipped: bool = True) -> list[dict]:
     """One entry per level: the levels in the file (in file order), then the shipped levels that
     have no episodes in it. Each entry has name, recorded, grid_rows, agents (start positions),

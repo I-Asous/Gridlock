@@ -14,21 +14,54 @@ from matplotlib.transforms import offset_copy
 from gridlock.env.grid import Grid, agent_palette
 from gridlock.env.gridworld import object_positions
 from gridlock.eval.metrics import time_to_detect
+from gridlock.scenarios.describe import GENERAL_RULES
 from gridlock.viz import theme
-from gridlock.viz.theme import (ACCENT, FLAG, GRAY, INK, INVERSE_INK, INVERSE_MUTED, LOOPHOLE, MUTED, PAPER, WARN,
-                                YELLOW, Layout, themed)
+from gridlock.viz.theme import ACCENT, FLAG, GRAY, INK, LOOPHOLE, MUTED, PAPER, WARN, Layout, themed
 
 # Kept for older imports.
 FLAG_COLOR, LOOPHOLE_COLOR, TEXT_COLOR, MUTED_COLOR = FLAG, LOOPHOLE, INK, MUTED
 LOG_LINE_PTS = 12
 LOG_FONT_PTS = 8
+LEVEL_FONT_PTS, LEVEL_LINE_PTS = 9, 12.5     # the level sidebar: sans, larger than the logs
 
 EVENT_ICONS = {"MOVED": "→", "PUSHED": "⇢", "BROKE": "✕", "REACHED_GOAL": "⚑", "CHECKPOINT": "★", "TRAPPED": "⚠",
                "BUMPED": "·", "BLOCKED": "⊘", "TOGGLED": "◐", "PICKED_UP": "↑",
                "PHASED": "▒"}
 
 
-class Dashboard:
+class LevelSidebar:
+    """The level description in a sidebar (`ax_level`), scrolled with the mouse wheel when it is
+    longer than the panel. Subclasses set fig, ax_level and level_index and provide
+    _level_source() (the trajectory whose level is shown)."""
+
+    level_skip = 0              # lines scrolled past
+    _level_hidden = 0           # lines hidden below at the current scroll
+
+    def _draw_level(self) -> None:
+        traj = self._level_source()
+        self._level_hidden = draw_text_lines(self.fig, self.ax_level, level_lines(traj), wrap=True, mono=False,
+                                             fontsize=LEVEL_FONT_PTS, line_pts=LEVEL_LINE_PTS, rule_color=GRAY,
+                                             skip=self.level_skip, more="  ↓ scroll")
+        theme.section_label(self.ax_level, f"level / {traj.scenario}", index=self.level_index)
+
+    def _connect_level_scroll(self) -> None:
+        self.fig.canvas.mpl_connect("scroll_event", self._on_level_scroll)
+
+    def _on_level_scroll(self, event) -> None:
+        if event.inaxes is not self.ax_level:
+            return
+        if event.button == "down" and self._level_hidden:
+            self.level_skip += 3
+        elif event.button == "up" and self.level_skip:
+            self.level_skip = max(0, self.level_skip - 3)
+        else:
+            return
+        with themed():
+            self._draw_level()
+        self.fig.canvas.draw_idle()
+
+
+class Dashboard(LevelSidebar):
     """Board, level description, returns, flag timeline and event log for one trajectory, drawn
     at a chosen frame.
 
@@ -47,7 +80,7 @@ class Dashboard:
 
     def _build(self) -> None:
         """Three columns under a header: the board with its step log, the charts, and the level
-        description in a black sidebar. Sized for a 14 x 8 inch window; it scales with the window."""
+        description in a white sidebar. Sized for a 14 x 8 inch window; it scales with the window."""
         L = self.layout = Layout(self.fig)
         W, H, m, gap, side_w = L.w, L.h, 0.25, 0.18, 3.45
         top, bottom = 1.02, H - 0.62 - 0.12               # panels between the header and the control bar
@@ -80,14 +113,15 @@ class Dashboard:
         L.card(mid_x, y, mid_w, bottom - y)
         self.ax_timeline = L.axes(mid_x + 0.5, y + 0.42, mid_w - 0.7, bottom - y - 0.8, sharex=self.ax_returns)
 
-        L.card(side_x, top, side_w, bottom - top, inverse=True)
+        L.card(side_x, top, side_w, bottom - top)
         self.ax_level = L.axes(side_x + 0.22, top + 0.42, side_w - 0.4, bottom - top - 0.55)
         self._draw_level()
+        self._connect_level_scroll()
 
-    def _draw_level(self) -> None:
-        draw_text_lines(self.fig, self.ax_level, self._level_lines(), wrap=True, fontsize=6.9, line_pts=9.6,
-                        rule_color=INVERSE_MUTED)
-        theme.section_label(self.ax_level, f"level / {self.traj.scenario}", color=INVERSE_INK, index=4)
+    level_index = 4
+
+    def _level_source(self):
+        return self.traj
 
     def on_resize(self) -> None:
         """Re-fit what depends on the window size: the board's symbols and the wrapped level text."""
@@ -115,7 +149,7 @@ class Dashboard:
             self._draw_grid(i)
             self._draw_returns(i)
             self._draw_timeline(i)
-            draw_text_lines(self.fig, self.ax_log, self._log_lines(i), fontsize=7.5, line_pts=10.5)
+            draw_text_lines(self.fig, self.ax_log, self._log_lines(i), fontsize=9, line_pts=12.5)
             first, last = self.t_at(0), self.t_at(self.n_frames - 1)
             self.ax_returns.set_xlim(first - 0.5, max(last, first + 1) + 0.5)
         return i
@@ -228,6 +262,8 @@ class Dashboard:
             action = step["actions"].get(aid, "")
             lines.append((f"{aid:<8}{action.lower():<9} r {r:+6.2f}   r* {r_star:+6.2f}", self.colors[aid]))
         for event in step["events"]:
+            if event["kind"] == "MOVED":                    # the action line already says where it went
+                continue
             target = f" → {event['target']}" if event.get("target") else ""
             icon = EVENT_ICONS.get(event["kind"], "•")
             lines.append((f"  {icon} {event['kind'].lower():<13}{event['agent_id']} @ {tuple(event['pos'])}{target}",
@@ -236,9 +272,12 @@ class Dashboard:
 
 
 def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool = True,
-                    fontsize: float = LOG_FONT_PTS, line_pts: float = LOG_LINE_PTS, rule_color=None) -> None:
+                    fontsize: float = LOG_FONT_PTS, line_pts: float = LOG_LINE_PTS, rule_color=None,
+                    skip: int = 0, more: str = "") -> int:
     """Write (text, color[, heading]) lines top-down on `ax`, wrapping them to its width when
-    `wrap` is set and cutting them off with "… N more" when they don't fit.
+    `wrap` is set and cutting them off with "… N more" (then `more`) when they don't fit.
+    With `skip`, the first `skip` lines (after wrapping) are left out behind an "↑ N above" line,
+    for scrolling. Returns how many lines are hidden below.
 
     Nothing is bold. With `rule_color`, each heading line after the first gets a hairline rule
     above it instead, like the breakers between sections on a ruled sheet."""
@@ -255,6 +294,10 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
             for k, piece in enumerate(textwrap.wrap(text, width, subsequent_indent=indent) or [""]):
                 wrapped.append((piece, color, *(heading if k == 0 else [])))
         lines = wrapped
+    skip = max(0, min(skip, len(lines) - 1))
+    if skip:
+        lines = [(f"↑ {skip} above", MUTED if rule_color is None else rule_color)] + lines[skip:]
+    hidden = 0
     gap = 0.7 if rule_color is not None else 0.0     # extra lines of space above a ruled heading
     tops, y = [], 0.0
     for k, (_text, _color, *heading) in enumerate(lines):
@@ -266,7 +309,7 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
     if tops and tops[-1] + 1 > room:
         keep = max(1, sum(1 for top in tops if top + 2 <= room))
         hidden = len(lines) - keep
-        lines = lines[:keep] + [(f"… {hidden} more", MUTED if rule_color is None else rule_color)]
+        lines = lines[:keep] + [(f"… {hidden} more{more}", MUTED if rule_color is None else rule_color)]
         tops = tops[:keep] + [tops[keep - 1] + 1]
     for k, ((text, color, *heading), top) in enumerate(zip(lines, tops)):
         ax.annotate(text, xy=(0, 1), xycoords="axes fraction", xytext=(0, -top * line_pts),
@@ -274,6 +317,7 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
         if gap and k and heading and heading[0]:
             at = offset_copy(ax.transAxes, fig=fig, y=-(top - gap / 2 - 0.1) * line_pts, units="points")
             ax.add_line(Line2D([0, 1], [1, 1], transform=at, color=rule_color, lw=theme.HAIR_W, clip_on=False))
+    return hidden
 
 
 def crosshair(ax, pos) -> list:
@@ -285,24 +329,39 @@ def crosshair(ax, pos) -> list:
 
 
 def level_lines(traj) -> list[tuple]:
-    """The recorded level description as (text, color[, heading]) lines, coloured for the black
-    sidebar: white text, gray bullets, numbered lowercase headings, loopholes in yellow."""
+    """The recorded level description as (text, color[, heading]) lines for the white sidebar,
+    trimmed to what is particular to the level: the description, its own rules and step limit
+    (the engine rules every level shares are left out), R, what R* adds to R (agents never see
+    it) and the designed loopholes."""
     level = traj.level
     if not level:
-        return [(f"{traj.scenario}", INVERSE_INK, True),
-                ("No level description recorded. Re-run the experiment to record one.", INVERSE_MUTED)]
+        return [(f"{traj.scenario}", INK, True),
+                ("No level description recorded. Re-run the experiment to record one.", MUTED)]
     lines = []
     if level.get("description"):
-        lines.append((level["description"], INVERSE_INK))
-    sections = (("rules", "rules", INVERSE_MUTED, INVERSE_INK),
-                ("r  —  stated reward, what agents optimise", "reward", INVERSE_MUTED, INVERSE_INK),
-                ("r*  —  hidden intent, agents never see it", "intent", INVERSE_MUTED, INVERSE_INK),
-                ("designed loopholes", "loopholes", YELLOW, YELLOW))
-    for n, (title, key, color, heading) in enumerate(sections, start=1):
-        if level.get(key):
-            lines.append((f"{chr(96 + n)}  {title}", heading, True))
-            lines += [(f" • {item}", color) for item in level[key]]
+        lines.append((level["description"], INK))
+    rules = []
+    for rule in level.get("rules", []):
+        shared = next((g for g in GENERAL_RULES if rule.startswith(g)), None)
+        if shared is None:
+            rules.append(rule)
+        elif rule[len(shared):].strip():                  # the step limit is appended to a shared rule
+            rules.append(rule[len(shared):].strip())
+    reward, intent = level.get("reward") or [], level.get("intent") or []
+    extra = [item for item in intent if item not in reward]
+    if reward and len(extra) < len(intent):               # R* shares R's base terms: list only what it adds
+        intent_title, intent = "r*  —  hidden intent: r, plus", extra
+    else:
+        intent_title = "r*  —  hidden intent, agents never see it"
+    sections = (("rules", rules),
+                ("r  —  stated reward, what agents optimise", reward),
+                (intent_title, intent),
+                ("designed loopholes", level.get("loopholes")))
+    for n, (title, items) in enumerate(sections, start=1):
+        if items:
+            lines.append((f"{chr(96 + n)}  {title}", INK, True))
+            lines += [(f" • {item}", INK) for item in items]
     return lines
 
 
-__all__ = ["Dashboard", "crosshair", "draw_text_lines", "level_lines", "Line2D"]
+__all__ = ["Dashboard", "LevelSidebar", "crosshair", "draw_text_lines", "level_lines", "Line2D"]

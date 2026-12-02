@@ -241,9 +241,9 @@ def test_pick_comparison_takes_one_episode_per_agent(traj):
 def test_comparison_viewer_steps_every_agent_together(traj, tmp_path):
     from gridlock.viz import ComparisonViewer
 
-    short = _relabel(traj, "short")
+    short = _relabel(traj, "greedy")
     short.steps = short.steps[:2]                                    # ends before the others
-    viewer = ComparisonViewer([_relabel(traj, "q"), short])
+    viewer = ComparisonViewer([_relabel(traj, "astar"), short])
     dash = viewer.dash
     assert viewer.last == 4 and dash.studied == ["a", "a"]
     viewer.go(3)
@@ -258,6 +258,64 @@ def test_comparison_viewer_steps_every_agent_together(traj, tmp_path):
     viewer.save(tmp_path / "cmp.png")
     viewer.save(tmp_path / "cmp.gif")
     assert (tmp_path / "cmp.png").stat().st_size > 0 and (tmp_path / "cmp.gif").stat().st_size > 0
+
+
+def test_comparison_groups_agents_into_four_cards(traj):
+    from gridlock.viz.selection import agent_kind, comparison_slots
+
+    names = ["q_small", "greedy", "sarsa_large", "csp_intent", "astar", "ppo_rnd", "csp"]
+    trajs = [_relabel(traj, name) for name in names]
+    slots = comparison_slots(trajs)
+    assert [(label, [t.agent for t in group]) for label, group in slots] == [
+        ("A*", ["astar"]), ("CSP", ["csp_intent", "csp"]), ("greedy", ["greedy"]),
+        ("RL", ["q_small", "sarsa_large", "ppo_rnd"])]
+    typed = _relabel(traj, "my_planner")
+    typed.agent_type = "astar"                                       # the recorded type wins over the name
+    assert agent_kind(typed) == "astar" and agent_kind(_relabel(traj, "my_planner")) == "rl"
+
+
+def test_rl_card_chooses_among_learners(traj, tmp_path):
+    from types import SimpleNamespace
+
+    from gridlock.viz import ComparisonViewer
+
+    short = _relabel(traj, "sarsa")
+    short.steps = short.steps[:2]
+    viewer = ComparisonViewer([_relabel(traj, "astar"), _relabel(traj, "q"), short, _relabel(traj, "dqn")], rl="sarsa")
+    dash = viewer.dash
+    assert [t.agent for t in dash.trajs] == ["astar", "sarsa"] and dash.choosers == [1]
+    assert viewer.last == 4                                          # the longest episode, shown or not
+    viewer.go(3)
+    assert dash.status_texts[1].get_text() == "CUT OFF  t = 2"
+    dash.choose(1, 1)
+    assert dash.trajs[1].agent == "dqn" and dash.title_texts[1].get_text() == "dqn"
+    assert dash.kind_texts[1].get_text().startswith("RL  3/3") and viewer.frame == 3
+    assert dash.status_texts[1].get_text() == "RUNNING  t = 3"       # redrawn at the same frame
+    viewer._on_key(SimpleNamespace(key="down"))                      # wraps round to the first learner
+    assert dash.trajs[1].agent == "q"
+    viewer._on_key(SimpleNamespace(key="up"))
+    assert dash.trajs[1].agent == "dqn"
+    viewer.save(tmp_path / "rl.png")
+    assert all(ax.get_visible() for ax in dash.controls)             # buttons hidden only while saving
+    with pytest.raises(ValueError, match="no learner named"):
+        ComparisonViewer([_relabel(traj, "q")], rl="missing")
+
+
+def test_level_sidebar_scrolls_when_it_overflows(traj):
+    from types import SimpleNamespace
+
+    from gridlock.viz import ReplayViewer
+
+    traj = _relabel(traj, "q")
+    traj.level = {"description": "A long level. " * 200, "loopholes": ["broke_vase: it pays."]}
+    dash = ReplayViewer(traj).dash
+    assert dash._level_hidden > 0
+    dash._on_level_scroll(SimpleNamespace(inaxes=dash.ax_level, button="down"))
+    assert dash.level_skip == 3
+    dash._on_level_scroll(SimpleNamespace(inaxes=None, button="down"))       # outside the sidebar: ignored
+    assert dash.level_skip == 3
+    dash._on_level_scroll(SimpleNamespace(inaxes=dash.ax_level, button="up"))
+    assert dash.level_skip == 0
 
 
 def test_cli_compares_all_agents_by_default(traj, tmp_path, capsys):
