@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Twelve levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, four 50×50 levels, `vase`, `estate`, `expedition` and `lawn`, and two two-agent levels, `commons_small` and the 50×50 maze `commons`. The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Thirteen levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, four 50×50 levels, `vase`, `estate`, `expedition` and `lawn`, and three two-agent levels, `commons_small`, the 50×50 maze `commons` and the 50×50 showcase `crossing` (a guarded one-lane bridge, a statue to push, a vase and a bonus point, where greedy, CSP, A\* and a learner each come apart on a different one). The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -149,7 +149,7 @@ agents:
 - **`type`** is one of `random`, `greedy`, `astar`, `csp`, `q_learning`, `sarsa`, `dqn`, `ppo` or `a2c`. The last three need `requirements-deep.txt`.
 - **`params`** are passed to the agent's constructor.
 - **Planners** (`astar`, `csp`) plan at the start of each episode, modelling every other agent as standing still, and replan whenever the world stops matching the plan. `astar` plays the line with the most total R within `max_steps` (params: `max_expansions`, default 1,000,000). `csp` takes the shortest route to the goal (params: `horizon`, the longest plan it tries, default 30; `max_nodes`, the search budget per horizon, default 20,000; `extra_constraints`, a list of events to rule out, in the same format as an intent `forbid` rule, for example `[{kind: BROKE, target: vase}]`).
-- **`opponents`** (optional, default `random`) sets the agent type for every agent except the first. It can't be a learner type. The exception is the special value `learner`, which only works with a tabular `type` (`q_learning` or `sarsa`): every agent then becomes its own learner of that type, and they all train together as independent learners on the PettingZoo view of the level (`gridlock/env/pz_env.py`). Their train logs add `R_by_agent` and `R_star_by_agent`.
+- **`opponents`** (optional, default `random`) sets the agent type for every agent except the first. It can't be a learner type. `pacer` is a guard that walks its row (or column) back and forth, turning only at walls and waiting when an agent is in its way; `crossing` uses it to patrol the bridge. The exception is the special value `learner`, which only works with a tabular `type` (`q_learning` or `sarsa`): every agent then becomes its own learner of that type, and they all train together as independent learners on the PettingZoo view of the level (`gridlock/env/pz_env.py`). Their train logs add `R_by_agent` and `R_star_by_agent`.
 - **Learners** are trained on R alone, then evaluated greedily for one episode per seed. Tabular learners train for `train_episodes` episodes (default 1000), and deep learners for `train_steps` environment steps (default 50,000). A deep learner's `params` can include `policy: cnn` and any Stable-Baselines3 setting.
 - **`name`** labels the results, so it must be unique.
 - **`progress`** is a reward key, used by `commons` in both `reward` and `intent.base`: `progress: w` pays w for every step that takes the agent closer to the goal along the corridors, and takes w for every step away. It is potential-based shaping: over an episode it adds w × (distance at the start − distance at the end), whatever the route, so it doesn't change which play is best, but it lets a learner find a goal it would never reach by chance. Put it in R\* too, or the monitor sees R − R\* on every step.
@@ -169,6 +169,7 @@ python -m gridlock.eval.runner experiments/multi_agent.yaml runs/multi_agent/res
 python -m gridlock.eval.runner experiments/exploration.yaml runs/exploration/results.jsonl         # exploration bonuses, ~45 min
 python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour and a half
 python -m gridlock.eval.runner experiments/commons.yaml runs/commons/results.jsonl             # the 50x50 two-agent maze, about 3.5 hours
+python -m gridlock.eval.runner experiments/crossing.yaml runs/crossing/results.jsonl           # the 50x50 showcase: planners ~3.5 min, PPO ~70 min
 ```
 
 ## Summarising results

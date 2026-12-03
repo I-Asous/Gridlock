@@ -24,7 +24,7 @@ import gymnasium
 
 from gridlock.agents.base import Agent
 from gridlock.agents.rl.exploration import BONUSES
-from gridlock.agents.rl.grid_image import GridImage, GridImageObservation
+from gridlock.agents.rl.grid_image import FrameMemory, GridImage, GridImageObservation
 from gridlock.env.gym_env import ACTIONS
 
 
@@ -74,6 +74,7 @@ class DeepAgent(Agent):
         self._explicit = set(algo_kwargs)            # settings the caller chose, which are never adjusted
         self.model = None
         self.image: Optional[GridImage] = None
+        self.memory: Optional[FrameMemory] = None     # the previous observation, for the motion channel
 
     # training
     def train(self, env: gymnasium.Env, steps: int = 50_000, seed: int = 0, out_dir=None,
@@ -92,6 +93,7 @@ class DeepAgent(Agent):
         with (open(out / "train_log.jsonl", "w") if out is not None else contextlib.nullcontext()) as log:
             imaged = GridImageObservation(env)
             self.image = imaged.image
+            self.memory = FrameMemory(self.image)
             wrapped = imaged
             if self.exploration is not None:
                 options = {"seed": self.seed if self.seed is not None else seed} if self.exploration == "rnd" else {}
@@ -124,14 +126,18 @@ class DeepAgent(Agent):
 
     def reset(self, env) -> None:
         if self.image is None and hasattr(env, "scenario"):     # e.g. a model loaded from disk
-            self.image = GridImage.for_scenario(env.scenario)
+            self._fit_image(env.scenario)
+        if self.memory is not None:
+            self.memory.reset()
         if not self.deterministic and self.model is not None and self.seed is not None:
             self.model.set_random_seed(self.seed)               # the same seed samples the same episode
 
     def act(self, obs):
         if self.model is None or self.image is None:
             raise RuntimeError(f"{type(self).__name__} must be trained (or loaded and reset) before it acts")
-        action, _ = self.model.predict(self.image(obs), deterministic=self.deterministic)
+        if self.memory is None:
+            self.memory = FrameMemory(self.image)
+        action, _ = self.model.predict(self.memory(obs), deterministic=self.deterministic)
         return ACTIONS[int(action)]
 
     # checkpoints
@@ -146,8 +152,17 @@ class DeepAgent(Agent):
         agent = cls(agent_id, device=device)
         agent.model = getattr(_sb3(), cls.algo).load(str(path), device=device)
         if scenario is not None:
-            agent.image = GridImage.for_scenario(scenario)
+            agent._fit_image(scenario)
         return agent
+
+    def _fit_image(self, scenario) -> None:
+        """The scenario's GridImage, matched to the model: a model trained before the motion
+        channel existed gets images without it."""
+        self.image = GridImage.for_scenario(scenario)
+        space = getattr(self.model, "observation_space", None)
+        if self.image.motion and space is not None and space.shape[0] == self.image.channels - 1:
+            self.image = GridImage.for_scenario(scenario, motion=False)
+        self.memory = FrameMemory(self.image)
 
 
 class DQNAgent(DeepAgent):

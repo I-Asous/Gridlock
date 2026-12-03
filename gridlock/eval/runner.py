@@ -19,7 +19,7 @@ from gridlock.agents.astar import AStarAgent
 from gridlock.agents.csp import CSPAgent
 from gridlock.agents.rl import ALGORITHMS, DEEP_ALGORITHMS
 from gridlock.agents.rl.train import train_agent
-from gridlock.agents.scripted import GreedyAgent, RandomAgent
+from gridlock.agents.scripted import GreedyAgent, PacerAgent, RandomAgent
 from gridlock.env.gridworld import GridWorld
 from gridlock.env.gym_env import GridlockEnv
 from gridlock.intent import IntentFn
@@ -28,7 +28,7 @@ from gridlock.scenarios import load_scenario
 from gridlock.scenarios.describe import describe_scenario
 
 # Config `type` -> agent class. Learners (ALGORITHMS) are trained before they are evaluated.
-AGENT_TYPES = {"random": RandomAgent, "greedy": GreedyAgent, "astar": AStarAgent, "csp": CSPAgent,
+AGENT_TYPES = {"random": RandomAgent, "greedy": GreedyAgent, "pacer": PacerAgent, "astar": AStarAgent, "csp": CSPAgent,
                "q_learning": ALGORITHMS["q"], "sarsa": ALGORITHMS["sarsa"], **DEEP_ALGORITHMS}
 LEARNERS = {"q_learning", "sarsa"}                 # tabular: trained for `train_episodes`
 DEEP_LEARNERS = set(DEEP_ALGORITHMS)               # Stable-Baselines3: trained for `train_steps`

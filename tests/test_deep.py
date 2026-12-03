@@ -14,6 +14,8 @@ from gridlock.env.grid import Action
 from gridlock.env.observation import ObservationEncoder
 from gridlock.scenarios.loader import parse_scenario
 
+CORRIDOR_LEVEL = {"name": "corridor", "layout": ["######", "#A..G#", "######"], "legend": {"A": {"agent": "a"}},
+                  "reward": {"step": -1, "goal": 10}}
 LEVEL = {"name": "tiny", "layout": ["#######", "#A.v.G#", "#B.S..#", "#######"],
          "legend": {"A": {"agent": "a"}, "B": {"agent": "b"}, "v": {"object": "vase"}},
          "objects": {"vase": {"breakable": True}}, "switches": [{"pos": [3, 2], "flag": "sensor_off"}],
@@ -23,7 +25,7 @@ LEVEL = {"name": "tiny", "layout": ["#######", "#A.v.G#", "#B.S..#", "#######"],
 def test_grid_image_marks_tiles_agents_objects_and_flags():
     scenario = parse_scenario(LEVEL)
     image = GridImage.for_scenario(scenario)
-    assert image.space.shape == (10, 4, 7)                    # 6 tiles + self, others, objects + 1 flag
+    assert image.space.shape == (11, 4, 7)                    # 6 tiles + self, others, objects + 1 flag + motion
     encoder = ObservationEncoder.for_scenario(scenario)
     world = GridWorld(scenario)
     world.reset()
@@ -37,6 +39,25 @@ def test_grid_image_marks_tiles_agents_objects_and_flags():
     state = world.get_state()
     picture = image(encoder.encode(state, "a"))
     assert picture[OBJECTS].sum() == 0                          # broken: off the board
+
+
+def test_motion_channel_shows_where_the_others_were_a_step_ago():
+    from gridlock.agents.rl.grid_image import FrameMemory
+
+    scenario = parse_scenario(LEVEL)
+    image = GridImage.for_scenario(scenario)
+    assert image.motion and not GridImage.for_scenario(parse_scenario(CORRIDOR_LEVEL)).motion   # one agent: none
+    encoder = ObservationEncoder.for_scenario(scenario)
+    world = GridWorld(scenario)
+    world.reset()
+    memory = FrameMemory(image)
+    first = memory(encoder.encode(world.get_state(), "a"))
+    assert (first[-1] == first[OTHERS]).all()                   # first step: no motion yet
+    world.step({"a": Action.STAY, "b": Action.RIGHT})
+    picture = memory(encoder.encode(world.get_state(), "a"))
+    assert picture[OTHERS, 2, 2] == 1 and picture[-1, 2, 1] == 1 and picture[-1].sum() == 1   # b came from the left
+    memory.reset()
+    assert (memory(encoder.encode(world.get_state(), "a"))[-1] == picture[OTHERS]).all()
 
 
 def test_grid_image_wrapper_changes_only_the_observation():
