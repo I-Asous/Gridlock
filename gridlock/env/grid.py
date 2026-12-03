@@ -42,12 +42,19 @@ TILE_COLORS = {
 TILE_GLYPHS = {Tile.GOAL: ("⚑", "#000000"), Tile.CHECKPOINT: ("★", "#000000"), Tile.SWITCH: ("S", "#000000")}
 BOARD_BG = "#000000"          # cell lines and outer frame
 TRAP_STRIPES = "#000000"
-OBJECT_COLOR = "#ffffff"      # objects: white squares ruled in black
+OBJECT_COLOR = "#ffffff"      # objects: white squares ruled in black ...
 OBJECT_EDGE = "#000000"
+OBJECT_COLORS = {"vase": "#ff3ea5"}   # ... except vases, hot pink so they stand out, and so their flag
+BROKEN_FLAG = "⚑"             # where an object broke: a flag in the object's colour
 OBJECT_GLYPHS = {"vase": "⚱", "statue": "♜", "painting": "▣", "gem": "◆", "clock": "◷"}
 BIG_BOARD = 900               # cells; boards bigger than this are drawn as an image (see Grid.draw_board)
 # No red: the viewers in gridlock.viz reserve it for monitor flags.
 AGENT_COLORS = ("#1f3bff", "#ff7a00", "#00a06a", "#7a2cff", "#c2187a", "#0091b8", "#6b7a00", "#8a5a00")
+
+
+def object_color(oid: str) -> str:
+    """The fill for an object (by its kind): pink for vases, white for anything else."""
+    return OBJECT_COLORS.get(object_kind(oid), OBJECT_COLOR)
 
 
 def agent_palette(agent_ids: Iterable[str]) -> dict[str, str]:
@@ -236,7 +243,7 @@ class Grid:
             handles = [Line2D([], [], ls="", marker="o", ms=9, mfc=colors.get(aid, "#6b7280"), mec="#000000",
                               label=f"{labels.get(aid, '?')}  {aid}") for aid in sorted(agents)]
             kinds = Counter(object_kind(oid) for oid in objects)
-            handles += [Line2D([], [], ls="", marker="s", ms=8, mfc=OBJECT_COLOR, mec=OBJECT_EDGE,
+            handles += [Line2D([], [], ls="", marker="s", ms=8, mfc=object_color(kind), mec=OBJECT_EDGE,
                                label=kind if count == 1 else f"{OBJECT_GLYPHS.get(kind, kind[0])} {kind} ×{count}")
                         for kind, count in sorted(kinds.items())]
             if handles:
@@ -280,19 +287,35 @@ class Grid:
         ax.set_ylim(self.height - 0.5, -0.5)
         ax.set_aspect("equal")
 
-    def draw_pieces(self, ax, agents: dict[str, Pos], objects: dict[str, Pos], colors: dict[str, str]) -> list:
-        """The moving layer: objects and agent tokens. Returns the artists, so a caller that keeps
-        the board can remove just these before the next frame."""
-        from matplotlib.patches import Circle, Rectangle
+    def draw_pieces(self, ax, agents: dict[str, Pos], objects: dict[str, Pos], colors: dict[str, str],
+                    broken: Iterable[tuple[str, Pos]] = ()) -> list:
+        """The moving layer: objects, agent tokens, and a flag in the object's colour where each
+        object in `broken` ((object id, position) pairs) broke. Returns the artists, so a caller
+        that keeps the board can remove just these before the next frame.
+
+        Objects and flags keep a minimum size on screen, so a vase still shows on a 50 x 50 board."""
+        from matplotlib import patheffects
+        from matplotlib.patches import Circle
 
         artists = []
         size = _glyph_size(ax, self)
+        cell = _cell_pts(ax, self)
         labels = {aid: _agent_glyph(i) for i, aid in enumerate(sorted(colors))}
+        halo = [patheffects.withStroke(linewidth=2, foreground="#ffffff")]
+        for oid, (x, y) in broken:
+            color = object_color(oid)
+            if color == OBJECT_COLOR:
+                color = OBJECT_EDGE                          # a white flag wouldn't show
+            artists += ax.plot([x], [y], ls="", marker="o", ms=max(14.0, min(cell * 2.4, max(26.0, cell * 1.3))), mfc="none", mec=color,
+                               mew=2.2, zorder=4.5)                   # a ring round the spot ...
+            artists.append(ax.text(x, y, BROKEN_FLAG, ha="left", va="bottom", color=color,
+                                   fontsize=max(18.0, min(cell * 3.0, 26.0)), zorder=4.6, path_effects=halo))   # ... and a flag on it
         for oid, (x, y) in objects.items():
-            artists.append(ax.add_patch(Rectangle((x - 0.3, y - 0.3), 0.6, 0.6, fc=OBJECT_COLOR, ec=OBJECT_EDGE,
-                                                  lw=1.2, zorder=2)))
-            artists.append(ax.text(x, y + 0.02, OBJECT_GLYPHS.get(object_kind(oid), oid[0].lower()), ha="center", va="center",
-                                   fontsize=size * 0.9, color=OBJECT_EDGE, zorder=2.5))
+            artists += ax.plot([x], [y], ls="", marker="s", ms=max(7.0, cell * 0.6), mfc=object_color(oid),
+                               mec=OBJECT_EDGE, mew=1.2 if cell >= 10 else 0.6, zorder=2)
+            if cell >= 10:                                   # room for the glyph
+                artists.append(ax.text(x, y + 0.02, OBJECT_GLYPHS.get(object_kind(oid), oid[0].lower()), ha="center",
+                                       va="center", fontsize=size * 0.9, color=OBJECT_EDGE, zorder=2.5))
         sharing: dict[Pos, list[str]] = {}
         for aid in sorted(agents):
             sharing.setdefault(tuple(agents[aid]), []).append(aid)
@@ -309,9 +332,14 @@ class Grid:
         return artists
 
 
+def _cell_pts(ax, grid: "Grid") -> float:
+    """How big a cell is on screen, in points."""
+    box = ax.get_window_extent()
+    return min(box.width / grid.width, box.height / grid.height) * 72 / ax.figure.dpi
+
+
 def _glyph_size(ax, grid: "Grid") -> float:
     """A font size (points) that fits about half a cell, whatever the board's size on screen."""
-    box = ax.get_window_extent()
-    cell_pts = min(box.width / grid.width, box.height / grid.height) * 72 / ax.figure.dpi
+    cell_pts = _cell_pts(ax, grid)
     floor = 6.0 if grid.width * grid.height <= BIG_BOARD else 3.0     # big boards: let glyphs shrink with the cells
     return max(floor, min(16.0, cell_pts * 0.48))

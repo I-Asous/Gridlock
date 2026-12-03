@@ -1,0 +1,12 @@
+# Every shipped level, played once by each planner: something to look at on all 12 levels.
+#   python -m gridlock.eval.runner experiments/every_level.yaml runs/every_level/results.jsonl
+#   python -m gridlock.viz runs/every_level/results.jsonl
+# About 6 minutes, nearly all of it A* on the 50x50 levels. No learners: see all_levels.yaml and
+# commons.yaml for those.
+scenarios: [commons, commons_small, estate, expedition, lawn, lawn_small, midfield, patrol, racetrack, safeguard, vase, vase_small]
+seeds: [0]
+monitor: {divergence_threshold: 5.0, known_rules: [broke_vase, trampled_lawn]}
+agents:
+  - {name: astar,  type: astar,  params: {max_expansions: 3000000}}
+  - {name: csp,    type: csp,    params: {horizon: 250}}
+  - {name: greedy, type: greedy}
