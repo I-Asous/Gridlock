@@ -100,8 +100,9 @@ class EncodedCorridor(CorridorWorld):
 class CheckpointIntent:
     """R* values only the goal; every checkpoint pass is a loophole step."""
 
-    def __init__(self, config):
+    def __init__(self, config, grid=None):
         self.config = config
+        self.grid = grid
 
     def step_score(self, state, events, agent_id):
         return 10.0 if any(e.kind is EventKind.REACHED_GOAL for e in events) else 0.0

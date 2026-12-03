@@ -516,7 +516,7 @@ def test_a_move_onto_grass_runs_two_cells():
     _, _, _, _, info = w.step({"a": R})
     assert positions(w)["a"] == (2, 0)
     moved = next(e for e in info["events"] if e.kind is EventKind.MOVED)
-    assert moved.pos == (2, 0) and moved.payload == {"via": [1, 0]}
+    assert moved.pos == (2, 0) and moved.payload["via"] == [1, 0]
     w.step({"a": R})                                   # onto (3, 0), on to the floor at (4, 0)
     assert positions(w)["a"] == (4, 0)
     w.step({"a": R})                                   # off the grass: one cell
@@ -567,3 +567,65 @@ def test_greedy_and_planners_run_across_grass():
             w.step({"a": agent.act(w.observe("a"))})
             steps += 1
         assert steps == 3, type(agent).__name__              # x = 1 -> 3 -> 5 -> 7, the goal
+
+
+# --- progress reward ---------------------------------------------------------------------------
+
+PROGRESS_LAYOUT = ["#######",
+                   "#A..#G#",
+                   "#.#...#",
+                   "#######"]
+
+
+def test_progress_pays_for_each_step_closer_to_the_goal_along_the_corridors():
+    w = world(PROGRESS_LAYOUT, {"A": {"agent": "a"}}, reward={"step": -1, "goal": 10, "progress": 1})
+    assert w.reward_fn.potential[(1, 1)] == 6 and w.reward_fn.potential[(4, 2)] == 2   # round the walls
+    #                bump  into the dead end  back  then five steps closer and onto G
+    actions = (L, D, U, R, R, D, R, R, U)
+    rewards = [w.step({"a": action})[1]["a"] for action in actions]
+    assert rewards == [-1, -2, 0, 0, 0, 0, 0, 0, 0 + 10]
+    assert sum(rewards) == -len(actions) + 10 + 6              # the bonus adds up to the start's distance
+
+
+def test_progress_adds_the_same_to_every_route_so_the_best_play_is_unchanged():
+    plain = world(PROGRESS_LAYOUT, {"A": {"agent": "a"}})
+    shaped = world(PROGRESS_LAYOUT, {"A": {"agent": "a"}}, reward={"step": -1, "goal": 10, "progress": 1})
+    for route in ([R, R, D, R, R, U], [D, U, R, R, D, R, R, U], [R, R, L, L, R, R, D, R, R, U]):
+        for w in (plain, shaped):
+            w.reset()
+        totals = [sum(w.step({"a": a})[1]["a"] for a in route) for w in (plain, shaped)]
+        assert totals[1] - totals[0] == 6                    # the start's distance, whatever the route
+
+
+def test_progress_needs_the_grid_and_a_goal():
+    with pytest.raises(ValueError, match="needs the level's grid"):
+        RewardFn({"step": -1, "progress": 1})
+    with pytest.raises(ValueError, match="needs the level's grid"):
+        IntentFn({"base": {"step": -1, "progress": 1}})
+    with pytest.raises(ValueError, match="goal tile"):
+        world(["#####", "#A..#", "#####"], {"A": {"agent": "a"}}, reward={"step": -1, "progress": 1})
+
+
+def test_progress_in_r_and_r_star_cancels_for_the_monitor():
+    from gridlock.monitor.monitor import Monitor
+
+    config = {"base": {"step": -1, "goal": 10, "progress": 1}, "forbid": []}
+    w = world(PROGRESS_LAYOUT, {"A": {"agent": "a"}}, reward={"step": -1, "goal": 10, "progress": 1},
+              intent=config)
+    intent = IntentFn(config, grid=w.grid)
+    monitor = Monitor(intent, divergence_threshold=0.5)
+    for action in (R, R, D, R, R, U):
+        _, rewards, _, _, info = w.step({"a": action})
+        state = w.get_state()
+        assert intent.step_score(state, info["events"], "a") == rewards["a"]
+        assert monitor.observe(state.t, state, info["events"], rewards) == []
+
+
+def test_progress_reaches_walls_a_phasing_agent_can_enter():
+    from gridlock.rules.reward import goal_distances
+
+    grid = world(PROGRESS_LAYOUT, {"A": {"agent": "a"}}).grid
+    dist = goal_distances(grid)
+    assert dist[(4, 1)] == 1 and dist[(2, 2)] == 4      # walls: the nearest corridor cell's distance + 1
+    assert dist[(1, 2)] == 7                              # the dead end keeps its corridor distance, not 1 via the wall
+    assert dist[(0, 0)] > 0 and len(dist) == grid.width * grid.height

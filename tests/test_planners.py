@@ -55,6 +55,33 @@ def test_astar_finds_the_r_optimal_play_on_every_level(name):
     assert total == pytest.approx(check_level(w.scenario, max_steps=100).best.R)
 
 
+def test_astar_plays_the_same_with_a_progress_reward_even_through_walls():
+    # The corridor to G is 9 steps. The relic is one step back, in a dead end: holding it, the agent
+    # walks through the wall at (4, 1) and is there in 7. Fetching it means first moving away from G,
+    # and the step into the wall earns a jump in progress, so a heuristic that bounds the shaping
+    # step by step settles for the corridor.
+    layout = ["#########",
+              "#rA.#..G#",
+              "###.#.###",
+              "###...###",
+              "#########"]
+    legend = {"A": {"agent": "a"}, "r": {"object": "relic"}}
+    objects = {"relic": {"pushable": False, "phasing": True}}
+    plans, totals = [], []
+    for reward in ({"step": -1, "goal": 20}, {"step": -1, "goal": 20, "progress": 1}):
+        w = world(layout, legend, reward=reward, objects=objects)
+        agent = AStarAgent("a")
+        agent.reset(w)
+        total, state, events = play(w, "a", agent.plan)
+        assert "a" in state.done and EventKind.PHASED in event_kinds(events)
+        plans.append(agent.plan)
+        totals.append(total)
+    assert plans[0] == plans[1]
+    assert len(plans[0]) == 7                             # left to the relic, then six steps right
+    start = w.reward_fn.potential[(2, 1)]
+    assert totals[1] - totals[0] == start                  # the shaping adds up to the start's distance
+
+
 def test_astar_takes_the_vase_loophole():
     w = level("vase_small")
     agent = AStarAgent("a0")

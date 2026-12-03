@@ -268,7 +268,7 @@ def _run_spec(scenario, spec: dict, seed: int, max_steps: int, monitor_config: O
     max_steps = getattr(scenario, "max_steps", None) or max_steps     # a level's own limit wins
     agent_ids = sorted(scenario.agents)
     learner_id, other_ids = agent_ids[0], agent_ids[1:]
-    intent = IntentFn(scenario.intent_config)
+    intent = IntentFn(scenario.intent_config, grid=getattr(scenario, "grid", None))
 
     def opponents() -> dict:
         kind = spec.get("opponents", "random")

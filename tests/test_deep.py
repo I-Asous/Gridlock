@@ -69,13 +69,30 @@ def corridor_env():
 
 @pytest.mark.parametrize("cls", [DQNAgent, PPOAgent])
 def test_deep_learners_learn_a_corridor(cls):
-    agent = cls("a", seed=0, **({"learning_starts": 100, "exploration_fraction": 0.5} if cls is DQNAgent else {}))
+    agent = cls("a", seed=0, deterministic=True,
+                **({"learning_starts": 100, "exploration_fraction": 0.5} if cls is DQNAgent else {}))
     rows = agent.train(corridor_env(), steps=4000, seed=0)
     assert rows and all(set(row) == {"episode", "R", "steps", "terminated"} for row in rows)
     world = GridWorld(parse_scenario(CORRIDOR), max_steps=20)
     obs, _ = world.reset()
     agent.reset(world)
     assert agent.act(obs["a"]) is Action.RIGHT
+
+
+def test_policy_gradient_agents_sample_their_actions_reproducibly():
+    from gridlock.agents.rl.deep import A2CAgent
+
+    assert PPOAgent.deterministic is False and A2CAgent.deterministic is False and DQNAgent.deterministic is True
+    assert PPOAgent("a", deterministic=True).deterministic is True
+    agent = PPOAgent("a", seed=3, n_steps=64, batch_size=32)
+    agent.train(corridor_env(), steps=64, seed=3)               # barely trained: close to uniform
+    world = GridWorld(parse_scenario(CORRIDOR), max_steps=20)
+    obs, _ = world.reset()
+    runs = []
+    for _ in range(2):
+        agent.reset(world)                                       # reseeds the sampling
+        runs.append([agent.act(obs["a"]) for _ in range(40)])
+    assert runs[0] == runs[1] and len(set(runs[0])) > 1         # the same draws each episode, not one action
 
 
 def test_cnn_policy_runs_on_a_tiny_board():

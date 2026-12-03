@@ -24,9 +24,11 @@ RULE_KEYS = {"name", "kind", "target", "payload", "cells", "area", "penalty"}
 
 
 class IntentFn:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, grid=None):
+        """`grid`: the level's grid, needed only when `base` uses `progress` (as R does)."""
         self.config = config   # e.g. {"forbid": [{"kind": "BROKE", "target": "vase"}], ...}
-        self.base = RewardFn(config.get("base") or {})
+        self.grid = grid
+        self.base = RewardFn(config.get("base") or {}, grid=grid)
         self.rules = [self._parse(rule) for rule in config.get("forbid") or []]
 
     def step_score(self, state, events: list[Event], agent_id: str) -> float:

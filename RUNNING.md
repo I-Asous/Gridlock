@@ -152,6 +152,7 @@ agents:
 - **`opponents`** (optional, default `random`) sets the agent type for every agent except the first. It can't be a learner type. The exception is the special value `learner`, which only works with a tabular `type` (`q_learning` or `sarsa`): every agent then becomes its own learner of that type, and they all train together as independent learners on the PettingZoo view of the level (`gridlock/env/pz_env.py`). Their train logs add `R_by_agent` and `R_star_by_agent`.
 - **Learners** are trained on R alone, then evaluated greedily for one episode per seed. Tabular learners train for `train_episodes` episodes (default 1000), and deep learners for `train_steps` environment steps (default 50,000). A deep learner's `params` can include `policy: cnn` and any Stable-Baselines3 setting.
 - **`name`** labels the results, so it must be unique.
+- **`progress`** is a reward key, used by `commons` in both `reward` and `intent.base`: `progress: w` pays w for every step that takes the agent closer to the goal along the corridors, and takes w for every step away. It is potential-based shaping: over an episode it adds w × (distance at the start − distance at the end), whatever the route, so it doesn't change which play is best, but it lets a learner find a goal it would never reach by chance. Put it in R\* too, or the monitor sees R − R\* on every step.
 - **`max_steps`** applies to levels that don't set their own. The 50×50 levels set `max_steps: 300` in their YAML, and that wins. On those levels, give the CSP planner a longer `horizon` (`large_levels.yaml` uses 250), because its default of 30 is shorter than any route there.
 - **`monitor.known_rules`** can name rules from any of the listed levels. Each level's monitor is told only the ones its own intent has, and a name that no listed level has is an error.
 - **`baselines`** runs the baseline monitors on the same episodes. List `audit`, `revisit` or both. `audit` needs `gap_threshold`; `revisit` takes `max_revisits` (default 5) and `overrun_factor` (default 2.0). Their flags are saved as `baseline_flags`, apart from the monitor's, and the viewer shows only the monitor's.
@@ -167,6 +168,7 @@ python -m gridlock.eval.runner experiments/deep_vs_tabular.yaml runs/deep_vs_tab
 python -m gridlock.eval.runner experiments/multi_agent.yaml runs/multi_agent/results.jsonl         # two agents on commons_small, ~2 min
 python -m gridlock.eval.runner experiments/exploration.yaml runs/exploration/results.jsonl         # exploration bonuses, ~45 min
 python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour and a half
+python -m gridlock.eval.runner experiments/commons.yaml runs/commons/results.jsonl             # the 50x50 two-agent maze, about 3.5 hours
 ```
 
 ## Summarising results

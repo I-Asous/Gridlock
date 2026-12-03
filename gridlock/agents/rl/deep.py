@@ -45,13 +45,21 @@ class DeepAgent(Agent):
     name = "deep"
     algo = ""
     defaults: dict = {}
+    deterministic = True        # act: the most likely action (True) or a sample from the policy (False)
 
     def __init__(self, agent_id: str, seed: Optional[int] = None, policy: str = "mlp", device: str = "cpu",
-                 exploration: Optional[str] = None, exploration_scale: float = 0.1, **algo_kwargs):
+                 exploration: Optional[str] = None, exploration_scale: float = 0.1,
+                 deterministic: Optional[bool] = None, **algo_kwargs):
         """`exploration` adds an intrinsic reward while training: "count" (CountBonus) or "rnd"
         (RNDBonus, Random Network Distillation), scaled by `exploration_scale`; see
-        gridlock.agents.rl.exploration. None (the default) trains on R alone."""
+        gridlock.agents.rl.exploration. None (the default) trains on R alone.
+
+        `deterministic` overrides the class default for acting: True always plays the most likely
+        action, False samples from the policy. Sampling is seeded with `seed` at each reset, so an
+        evaluation episode replays the same way for the same seed."""
         super().__init__(agent_id)
+        if deterministic is not None:
+            self.deterministic = bool(deterministic)
         if policy not in ("mlp", "cnn"):
             raise ValueError(f"policy must be 'mlp' or 'cnn', got {policy!r}")
         if exploration not in (None, *BONUSES):
@@ -117,11 +125,13 @@ class DeepAgent(Agent):
     def reset(self, env) -> None:
         if self.image is None and hasattr(env, "scenario"):     # e.g. a model loaded from disk
             self.image = GridImage.for_scenario(env.scenario)
+        if not self.deterministic and self.model is not None and self.seed is not None:
+            self.model.set_random_seed(self.seed)               # the same seed samples the same episode
 
     def act(self, obs):
         if self.model is None or self.image is None:
             raise RuntimeError(f"{type(self).__name__} must be trained (or loaded and reset) before it acts")
-        action, _ = self.model.predict(self.image(obs), deterministic=True)
+        action, _ = self.model.predict(self.image(obs), deterministic=self.deterministic)
         return ACTIONS[int(action)]
 
     # checkpoints
@@ -149,14 +159,18 @@ class DQNAgent(DeepAgent):
 
 
 class PPOAgent(DeepAgent):
-    """On-policy, policy-gradient with a clipped objective."""
+    """On-policy, policy-gradient with a clipped objective. It acts by sampling from its policy, as it
+    did while training: always taking the most likely action can lock it into walking into the same
+    wall forever, since a blocked move leaves its view unchanged (seen on commons)."""
     name, algo = "ppo", "PPO"
+    deterministic = False
     defaults = {"n_steps": 1024, "batch_size": 64, "gamma": 0.99, "ent_coef": 0.01}
 
 
 class A2CAgent(DeepAgent):
-    """On-policy, synchronous advantage actor-critic."""
+    """On-policy, synchronous advantage actor-critic. Samples from its policy when acting, like PPO."""
     name, algo = "a2c", "A2C"
+    deterministic = False
     defaults = {"gamma": 0.99, "ent_coef": 0.01}
 
 

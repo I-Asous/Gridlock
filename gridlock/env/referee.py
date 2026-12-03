@@ -195,7 +195,8 @@ class Referee:
         for aid in active:
             if dest[aid] != pos[aid]:
                 events.append(Event(t, aid, EventKind.MOVED, dest[aid],
-                                    payload={"via": list(runs[aid])} if aid in runs else {}))
+                                    payload={"from": list(pos[aid]),
+                                             **({"via": list(runs[aid])} if aid in runs else {})}))
                 if aid in pushes:
                     oid, beyond = pushes[aid]
                     new_objects[oid] = beyond

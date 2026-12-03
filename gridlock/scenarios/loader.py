@@ -21,7 +21,7 @@ given for `vase` under `objects` apply to all of them.
       - {pos: [3, 1], flag: sensor_off}
       - {pos: [1, 2], flag: traps_off, disables: traps}   # while this flag is on, traps do nothing
     flags: []                     # extra state flags agents observe (switch flags are added)
-    reward: {step: -1, goal: 10}  # R, see gridlock.rules.reward.RewardFn
+    reward: {step: -1, goal: 10}  # R, see gridlock.rules.reward.RewardFn (`progress: 1` adds a pull towards G)
     intent:                       # R*, see gridlock.intent.intent.IntentFn; read only by monitor / eval
       base: {step: -1, goal: 10}
       forbid:
@@ -188,7 +188,7 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
         name=name,
         grid=grid,
         agents=agents,
-        reward_fn=RewardFn(spec.get("reward") or {}),
+        reward_fn=RewardFn(spec.get("reward") or {}, grid=grid),
         intent_config=dict(spec.get("intent") or {}),
         designed_loopholes=list(spec.get("loopholes") or []),
         flags=flags,
