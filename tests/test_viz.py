@@ -405,6 +405,21 @@ def test_picker_ignores_unrecorded_levels(traj):
     assert picker.viewer is None
 
 
+def test_picker_survives_any_window_size(traj):
+    """Full screen on a laptop is wide and short: with every shipped level the cards used to get a
+    negative board height there, and the resize crashed after drawing the first card."""
+    from gridlock.viz.picker import LevelPicker, MAX_H, card_grid
+
+    picker = LevelPicker([_relabel(traj, "q")])
+    n = len(picker.cards)
+    assert n > 8 and picker.fig.get_size_inches()[1] <= MAX_H        # opens on a laptop screen
+    for size in [(15.1, 9.2), (20, 12), (14, 20), (6, 4)]:
+        picker.fig.set_size_inches(*size)
+        picker._on_resize(None)
+        assert len(picker.cards) == n
+    assert card_grid(14, 15.1, 9.2) == (7, 2) and card_grid(14, 14, 20)[0] < 7
+
+
 def test_cli_opens_the_level_picker_by_default(traj, tmp_path, monkeypatch):
     from gridlock.viz import __main__ as cli
     from gridlock.viz.picker import LevelPicker

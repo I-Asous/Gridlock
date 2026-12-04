@@ -22,16 +22,35 @@ from gridlock.viz.panels import draw_text_lines
 from gridlock.viz.selection import level_entries, pick_comparison
 from gridlock.viz.theme import GRAY, INK, MUTED, PAPER, Layout, themed
 
-MAX_COLUMNS = 4
-# Inches. The window is 14 x 8 like the other viewers and grows taller for more than one row.
-MARGIN, GAP, HEADER_H, MIN_CARD_H = 0.25, 0.18, 1.12, 3.6
+MAX_COLUMNS = 8
+# Inches. The window is 14 x 8 like the other viewers and grows taller for more than one row, up
+# to MAX_H so it still fits a laptop screen; the cards then go into more columns (see card_grid).
+MARGIN, GAP, HEADER_H, MIN_CARD_H, MAX_H = 0.25, 0.18, 1.12, 3.6, 9.0
 TEXT_H, SEEDS_H = 1.05, 0.42
+CARD_TOP_H = 0.86                                   # a card's band, name and rule, above its board
+CARD_REST_H = CARD_TOP_H + TEXT_H + SEEDS_H + 0.2   # everything in a card but its board
+MIN_BOARD_H = 0.3                                   # in a window too small for the cards, boards shrink to this
+NARROW_CARD_W = 2.6                                 # narrower cards get a smaller header
 
 
 def figure_size(n: int) -> tuple[float, float]:
-    cols = max(1, min(n, MAX_COLUMNS))
+    cols = max(1, min(n, 4))
     rows = -(-max(n, 1) // cols)
-    return 14.0, max(8.0, HEADER_H + rows * MIN_CARD_H + (rows - 1) * GAP + MARGIN)
+    return 14.0, min(MAX_H, max(8.0, HEADER_H + rows * MIN_CARD_H + (rows - 1) * GAP + MARGIN))
+
+
+def card_grid(n: int, width: float, height: float) -> tuple[int, int]:
+    """(columns, rows) for n cards in a width x height inch window: the layout with the biggest
+    boards, so a wide, short window (a laptop screen in full screen) gets more columns."""
+    best = None
+    for cols in range(1, max(1, min(n, MAX_COLUMNS)) + 1):
+        rows = -(-max(n, 1) // cols)
+        card_w = (width - 2 * MARGIN - (cols - 1) * GAP) / cols
+        card_h = (height - HEADER_H - MARGIN - (rows - 1) * GAP) / rows
+        board = min(card_w - 0.28, card_h - CARD_REST_H)            # boards are square
+        if best is None or board > best[0]:
+            best = (board, cols, rows)
+    return best[1], best[2]
 
 
 class LevelPicker:
@@ -79,8 +98,7 @@ class LevelPicker:
             L.rule(MARGIN, 0.92, L.w - 2 * MARGIN)
             L.edge_label("gridlock  /  levels")
 
-            cols = max(1, min(n, MAX_COLUMNS))
-            rows = -(-n // cols)
+            cols, rows = card_grid(n, L.w, L.h)
             card_w = (L.w - 2 * MARGIN - (cols - 1) * GAP) / cols
             card_h = (L.h - HEADER_H - MARGIN - (rows - 1) * GAP) / rows
             self.cards = []
@@ -94,17 +112,22 @@ class LevelPicker:
         patch = L.card(x, y, w, h)[0]
         L.bar(x, y, w, 0.1, INK if live else GRAY)
         L.text(x + 0.14, y + 0.2, f"{k + 1:02d}", fontsize=7.5, color=MUTED)
-        L.title(x + 0.45, y + 0.12, entry["name"], size=17, color=INK if live else MUTED)
+        narrow = w < NARROW_CARD_W          # many columns: the badge moves down beside the board size
+        L.title(x + 0.45, y + 0.12, entry["name"], size=11 if narrow else 17, color=INK if live else MUTED)
         badge = f"{entry['episodes']} episode{'s' if entry['episodes'] != 1 else ''}" if live else "NOT RECORDED"
-        L.text(x + w - 0.16, y + 0.3, badge, fontsize=7, color=INK, ha="right", va="center",
-               bbox=theme.box(PAPER if live else GRAY))
+        if narrow:
+            badge = f"{entry['episodes']} ep." if live else "NO DATA"
+        L.text(x + w - 0.16, y + (0.52 if narrow else 0.3), badge, fontsize=6 if narrow else 7, color=INK,
+               ha="right", va="center", bbox=theme.box(PAPER if live else GRAY))
         grid = Grid.from_rows(entry["grid_rows"])
-        L.text(x + 0.48, y + 0.5, f"{grid.width} × {grid.height}  /  {len(entry['agents'])} agent"
-                                  f"{'s' if len(entry['agents']) != 1 else ''} on the board", fontsize=7, color=MUTED)
+        agents_on = f"{len(entry['agents'])} agent{'s' if len(entry['agents']) != 1 else ''}"
+        size_line = (f"{grid.width}×{grid.height} · {agents_on}" if narrow
+                     else f"{grid.width} × {grid.height}  /  {agents_on} on the board")
+        L.text(x + (0.16 if narrow else 0.48), y + 0.5, size_line, fontsize=6.5 if narrow else 7, color=MUTED)
         L.rule(x, y + 0.74, w, lw=theme.HAIR_W)
 
-        board_h = h - 0.86 - TEXT_H - SEEDS_H - 0.2
-        ax = L.axes(x + 0.14, y + 0.86, w - 0.28, board_h)
+        board_h = max(MIN_BOARD_H, h - CARD_REST_H)     # never negative, however small the window
+        ax = L.axes(x + 0.14, y + CARD_TOP_H, max(MIN_BOARD_H, w - 0.28), board_h)
         grid.draw_board(ax)
         agents = {aid: tuple(pos) for aid, pos in entry["agents"].items()}
         grid.draw_pieces(ax, agents, {oid: tuple(pos) for oid, pos in entry["objects"].items()},
@@ -112,7 +135,7 @@ class LevelPicker:
         if not live:
             ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fc=PAPER, ec="none", alpha=0.55, zorder=10))
 
-        text_y = y + 0.86 + board_h + 0.08
+        text_y = y + CARD_TOP_H + board_h + 0.08
         L.rule(x, text_y, w, lw=theme.HAIR_W)
         text_ax = L.axes(x + 0.14, text_y + 0.1, w - 0.28, TEXT_H - 0.1)
         draw_text_lines(self.fig, text_ax, self._card_lines(entry), wrap=True, fontsize=7.3, line_pts=10)
