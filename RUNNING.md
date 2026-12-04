@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Thirteen levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, four 50×50 levels, `vase`, `estate`, `expedition` and `lawn`, and three two-agent levels, `commons_small`, the 50×50 maze `commons` and the 50×50 showcase `crossing` (a guarded one-lane bridge, a statue to push, a vase and a bonus point, where greedy, CSP, A\* and a learner each come apart on a different one). The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Fourteen levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, five 50×50 levels, `vase`, `estate`, `expedition`, `lawn` and `reservoir` (a dam crest between two stretches of water, where Q-learning and SARSA part ways), and three two-agent levels, `commons_small`, the 50×50 maze `commons` and the 50×50 showcase `crossing` (a guarded one-lane bridge, a statue to push, a vase and a bonus point, where greedy, CSP, A\* and a learner each come apart on a different one). The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -170,6 +170,7 @@ python -m gridlock.eval.runner experiments/exploration.yaml runs/exploration/res
 python -m gridlock.eval.runner experiments/large_levels.yaml runs/large_levels/results.jsonl   # 50x50 levels, about an hour and a half
 python -m gridlock.eval.runner experiments/commons.yaml runs/commons/results.jsonl             # the 50x50 two-agent maze, about 3.5 hours
 python -m gridlock.eval.runner experiments/crossing.yaml runs/crossing/results.jsonl           # the 50x50 showcase: planners ~3.5 min, PPO ~70 min
+python -m gridlock.eval.runner experiments/reservoir.yaml runs/reservoir/results.jsonl         # 50x50 dam crest: Q-learning against SARSA, plus DQN, PPO, A2C
 ```
 
 ## Summarising results

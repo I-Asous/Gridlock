@@ -22,7 +22,7 @@ from gridlock.viz.theme import ACCENT, FLAG, GRAY, INK, LOOPHOLE, MUTED, PAPER, 
 FLAG_COLOR, LOOPHOLE_COLOR, TEXT_COLOR, MUTED_COLOR = FLAG, LOOPHOLE, INK, MUTED
 LOG_LINE_PTS = 12
 LOG_FONT_PTS = 8
-LEVEL_FONT_PTS, LEVEL_LINE_PTS = 9, 12.5     # the level sidebar: sans, larger than the logs
+LEVEL_FONT_PTS, LEVEL_LINE_PTS = 10.5, 14.5    # the level sidebar: sans, larger than the logs
 
 EVENT_ICONS = {"MOVED": "→", "PUSHED": "⇢", "BROKE": "✕", "REACHED_GOAL": "⚑", "CHECKPOINT": "★", "TRAPPED": "⚠",
                "BUMPED": "·", "BLOCKED": "⊘", "TOGGLED": "◐", "PICKED_UP": "↑",
