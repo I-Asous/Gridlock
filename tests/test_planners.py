@@ -353,3 +353,30 @@ def test_crossing_bridge_has_no_dead_end_to_be_cornered_in():
     exits = [x for x in line if walkable((x, y - 1)) or walkable((x, y + 1))]
     assert line[0] in exits and line[-1] in exits                       # both ends included
     assert max(b - a for a, b in zip(exits, exits[1:])) <= 4
+
+
+def test_csp_caps_the_object_layouts_it_considers():
+    """The museum has 108 breakable valuables: every layout would be 2^108, more than memory
+    holds. With max_changes = 2 it is the layouts that break at most two of them."""
+    from gridlock.agents.csp import _Model
+    from gridlock.env.gridworld import GridWorld
+    from gridlock.scenarios import load_scenario
+
+    env = GridWorld(load_scenario("vase"), max_steps=300)
+    env.reset(seed=0)
+    layouts = _Model(env, "a0", [], max_changes=2)._layouts
+    assert len(layouts) == 1 + 108 + 108 * 107 // 2
+    assert layouts[0][1] == 0 and max(cost for _, cost in layouts) == 2
+
+
+def test_csp_gives_up_after_max_seconds():
+    import time
+    from gridlock.agents.csp import CSPAgent
+    from gridlock.env.gridworld import GridWorld
+    from gridlock.scenarios import load_scenario
+
+    env = GridWorld(load_scenario("vase"), max_steps=300)
+    env.reset(seed=0)
+    start = time.monotonic()
+    assert CSPAgent("a0", horizon=250, max_seconds=1).solve(env) == []
+    assert time.monotonic() - start < 30

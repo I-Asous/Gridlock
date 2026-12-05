@@ -31,6 +31,8 @@ given for `vase` under `objects` apply to all of them.
     control: false                # true for a level with no profitable loophole (checks false positives)
     max_steps: 300                # optional: this level's step limit, overriding the experiment's (for big levels)
     tabular: false                # optional: not sized for the tabular learners, so levelcheck skips its size limit
+    opponents: pacer              # optional: the agent type that plays the other agents when an experiment
+                                  # doesn't say (gridlock.eval.runner; default random)
 
 An object with `phasing: true` is picked up by walking onto it (PICKED_UP). From then on its holder
 can walk into any wall that isn't on the board's border (PHASED for each wall cell entered). Each
@@ -57,7 +59,7 @@ TILE_CHARS = {tile.value for tile in Tile}
 OBJECT_DEFAULTS = {"pushable": True, "breakable": False}
 OBJECT_OPTIONS = {"phasing"}               # optional properties, off unless given
 LEVEL_KEYS = {"name", "description", "layout", "legend", "objects", "switches", "flags", "reward", "intent",
-              "loopholes", "control", "max_steps", "tabular"}
+              "loopholes", "control", "max_steps", "tabular", "opponents"}
 SWITCH_KEYS = {"pos", "flag", "disables"}
 
 
@@ -77,6 +79,7 @@ class Scenario:
     tabular: bool = True                    # sized for the tabular learners (levelcheck enforces it)
     trap_off_flags: list[str] = field(default_factory=list)   # flags that, while on, disable every trap
     max_steps: Optional[int] = None         # the level's own step limit; None: the caller's default
+    opponents: Optional[str] = None         # the type that plays the other agents by default; None: random
 
 
 def available_levels() -> list[str]:
@@ -199,6 +202,7 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
         tabular=bool(spec.get("tabular", True)),
         trap_off_flags=trap_off_flags,
         max_steps=_max_steps(spec.get("max_steps"), name),
+        opponents=None if spec.get("opponents") is None else str(spec["opponents"]),
     )
 
 

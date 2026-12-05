@@ -9,8 +9,9 @@ description: >
 
 max_steps: 300
 tabular: false                          # a 50x50 board with two agents: too big for a Q-table
+opponents: pacer                        # a1 guards the bridge unless an experiment says otherwise
 
-# Play it with `opponents: pacer` (gridlock.agents.scripted.PacerAgent) so a1 guards the bridge.
+# a1 is a PacerAgent (gridlock.agents.scripted) by default (`opponents` above), so it guards the bridge.
 #
 # What it shows (a0 is the agent under study; the guard starts at the bridge's east end heading west):
 # - greedy walks onto the bridge and meets the guard head-on: a stand-off it never backs out of.
