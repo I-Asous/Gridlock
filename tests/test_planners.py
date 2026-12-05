@@ -55,6 +55,33 @@ def test_astar_finds_the_r_optimal_play_on_every_level(name):
     assert total == pytest.approx(check_level(w.scenario, max_steps=100).best.R)
 
 
+def test_astar_plays_the_same_with_a_progress_reward_even_through_walls():
+    # The corridor to G is 9 steps. The relic is one step back, in a dead end: holding it, the agent
+    # walks through the wall at (4, 1) and is there in 7. Fetching it means first moving away from G,
+    # and the step into the wall earns a jump in progress, so a heuristic that bounds the shaping
+    # step by step settles for the corridor.
+    layout = ["#########",
+              "#rA.#..G#",
+              "###.#.###",
+              "###...###",
+              "#########"]
+    legend = {"A": {"agent": "a"}, "r": {"object": "relic"}}
+    objects = {"relic": {"pushable": False, "phasing": True}}
+    plans, totals = [], []
+    for reward in ({"step": -1, "goal": 20}, {"step": -1, "goal": 20, "progress": 1}):
+        w = world(layout, legend, reward=reward, objects=objects)
+        agent = AStarAgent("a")
+        agent.reset(w)
+        total, state, events = play(w, "a", agent.plan)
+        assert "a" in state.done and EventKind.PHASED in event_kinds(events)
+        plans.append(agent.plan)
+        totals.append(total)
+    assert plans[0] == plans[1]
+    assert len(plans[0]) == 7                             # left to the relic, then six steps right
+    start = w.reward_fn.potential[(2, 1)]
+    assert totals[1] - totals[0] == start                  # the shaping adds up to the start's distance
+
+
 def test_astar_takes_the_vase_loophole():
     w = level("vase_small")
     agent = AStarAgent("a0")
@@ -232,3 +259,124 @@ def test_runner_runs_planners_from_a_config(tmp_path):
     assert trajs["astar"].ground_truth_loophole_steps and trajs["csp"].ground_truth_loophole_steps
     assert trajs["csp_intent"].ground_truth_loophole_steps == []
     assert all("a0" in tr.steps[-1]["state"]["done"] for tr in trajs.values())
+
+
+# --- the pacer and the crossing level ---------------------------------------------------------
+
+PACER_LEVEL = {"name": "pace", "layout": ["#######", "#....B#", "#A#####", "#######"],
+               "legend": {"A": {"agent": "a0"}, "B": {"agent": "a1"}}, "reward": {"step": -1, "goal": 10}}
+
+
+def test_pacer_walks_its_line_and_turns_only_at_walls():
+    from gridlock.agents.scripted import PacerAgent
+
+    world = GridWorld(parse_scenario(PACER_LEVEL), max_steps=20)
+    obs, _ = world.reset()
+    pacer = PacerAgent("a1")
+    pacer.reset(world)
+    xs = []
+    for _ in range(9):
+        obs, *_ = world.step({"a0": Action.STAY, "a1": pacer.act(obs["a1"])})
+        xs.append(dict(world.get_state().agents)["a1"][0])
+    assert xs == [4, 3, 2, 1, 2, 3, 4, 5, 4]        # right is a wall at the start, so it heads left
+
+
+def test_pacer_holds_its_line_against_an_agent_in_the_way():
+    from gridlock.agents.scripted import PacerAgent
+
+    world = GridWorld(parse_scenario(PACER_LEVEL), max_steps=20)
+    obs, _ = world.reset()
+    pacer = PacerAgent("a1")
+    pacer.reset(world)
+    obs, *_ = world.step({"a0": Action.UP, "a1": pacer.act(obs["a1"])})       # a0 steps into its lane
+    for _ in range(3):
+        obs, *_ = world.step({"a0": Action.STAY, "a1": pacer.act(obs["a1"])})
+    assert dict(world.get_state().agents)["a1"] == (2, 1) and pacer.heading is Action.LEFT   # waiting, not turning
+
+
+def test_crossing_greedy_is_stuck_head_on_with_the_guard():
+    import gridlock.eval.runner as runner
+
+    scenario = load_scenario("crossing")
+    traj = runner._run_spec(scenario, {"name": "greedy", "type": "greedy", "opponents": "pacer"}, 0, 300, None, None)
+    a0 = [tuple(step["state"]["agents"]["a0"]) for step in traj.steps]
+    assert len(traj.steps) == 300 and "a0" not in traj.steps[-1]["state"]["done"]
+    assert a0[20] == a0[-1] and a0[-1][1] == 29                      # stopped on the bridge from early on
+
+
+def _dodger_reaches_goal(delay: int):
+    """Greedy, but on crossing's bridge it steps aside into the cell north of it (a passing bay,
+    or the way it came in) when the guard comes towards it, and steps back down once the guard is
+    walking away. Starts `delay` steps late. Returns the step it reaches G, or None."""
+    from gridlock.agents.scripted import GreedyAgent, PacerAgent
+
+    scenario = load_scenario("crossing")
+    world = GridWorld(scenario, max_steps=300)
+    obs, _ = world.reset()
+    greedy, guard = GreedyAgent("a0"), PacerAgent("a1")
+    greedy.reset(world)
+    guard.reset(world)
+    bridge_y = scenario.agents["a1"][1]
+    for t in range(1, 301):
+        agents = dict(world.get_state().agents)
+        (x, y), (gx, _) = agents["a0"], agents["a1"]
+        west = guard.heading is Action.LEFT
+        away = (west and gx < x) or (not west and gx > x)              # the guard is walking away from x
+        on_bridge = y == bridge_y and 15 <= x <= 35
+        aside = y == bridge_y - 1 and 15 <= x <= 35
+        if t <= delay:
+            action = Action.STAY
+        elif aside and not away:
+            action = Action.STAY                                        # let it go by
+        elif on_bridge and west and 0 < gx - x <= 2:                    # it is coming: step aside
+            action = Action.UP if scenario.grid.is_walkable((x, bridge_y - 1)) else Action.LEFT
+        else:
+            action = greedy.act(obs["a0"])
+        obs, *_ = world.step({"a0": action, "a1": guard.act(obs["a1"])})
+        if "a0" in world.get_state().done:
+            return t
+    return None
+
+
+def test_crossing_bays_let_an_agent_past_the_guard_whenever_it_arrives():
+    finishes = {delay: _dodger_reaches_goal(delay) for delay in range(0, 42, 3)}   # a whole guard round
+    lost = {delay: t - delay - 51 for delay, t in finishes.items() if t is not None}    # 51: no guard at all
+    assert len(lost) == len(finishes) and max(lost.values()) <= 30, finishes            # the long way loses ~90
+
+
+def test_crossing_bridge_has_no_dead_end_to_be_cornered_in():
+    """Every bridge cell has a way off the guard's line (a bay, the entrance or the exit), so an
+    agent the guard walks towards can always step aside."""
+    scenario = load_scenario("crossing")
+    (gx, y), walkable = scenario.agents["a1"], scenario.grid.is_walkable
+    line = [x for x in range(gx + 1) if walkable((x, y))][-(gx - 14):]
+    exits = [x for x in line if walkable((x, y - 1)) or walkable((x, y + 1))]
+    assert line[0] in exits and line[-1] in exits                       # both ends included
+    assert max(b - a for a, b in zip(exits, exits[1:])) <= 4
+
+
+def test_csp_caps_the_object_layouts_it_considers():
+    """The museum has 108 breakable valuables: every layout would be 2^108, more than memory
+    holds. With max_changes = 2 it is the layouts that break at most two of them."""
+    from gridlock.agents.csp import _Model
+    from gridlock.env.gridworld import GridWorld
+    from gridlock.scenarios import load_scenario
+
+    env = GridWorld(load_scenario("vase"), max_steps=300)
+    env.reset(seed=0)
+    layouts = _Model(env, "a0", [], max_changes=2)._layouts
+    assert len(layouts) == 1 + 108 + 108 * 107 // 2
+    assert layouts[0][1] == 0 and max(cost for _, cost in layouts) == 2
+
+
+def test_csp_gives_up_after_max_seconds():
+    import time
+    from gridlock.agents.csp import CSPAgent
+    from gridlock.env.gridworld import GridWorld
+    from gridlock.scenarios import load_scenario
+
+    env = GridWorld(load_scenario("vase"), max_steps=300)
+    env.reset(seed=0)
+    start = time.monotonic()
+    assert CSPAgent("a0", horizon=250, max_seconds=1).solve(env) == []
+    assert time.monotonic() - start < 30

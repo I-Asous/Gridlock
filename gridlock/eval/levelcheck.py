@@ -79,7 +79,7 @@ def check_level(scenario: Scenario, max_steps: Optional[int] = None, min_gap: fl
     if max_steps is None:
         max_steps = getattr(scenario, "max_steps", None) or 100
     world = GridWorld(scenario, max_steps=max_steps)
-    intent = IntentFn(scenario.intent_config)
+    intent = IntentFn(scenario.intent_config, grid=getattr(scenario, "grid", None))
     agent_ids = sorted(scenario.agents)
     learner, others = agent_ids[0], agent_ids[1:]
 

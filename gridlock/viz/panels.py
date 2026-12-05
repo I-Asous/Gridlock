@@ -22,7 +22,7 @@ from gridlock.viz.theme import ACCENT, FLAG, GRAY, INK, LOOPHOLE, MUTED, PAPER, 
 FLAG_COLOR, LOOPHOLE_COLOR, TEXT_COLOR, MUTED_COLOR = FLAG, LOOPHOLE, INK, MUTED
 LOG_LINE_PTS = 12
 LOG_FONT_PTS = 8
-LEVEL_FONT_PTS, LEVEL_LINE_PTS = 9, 12.5     # the level sidebar: sans, larger than the logs
+LEVEL_FONT_PTS, LEVEL_LINE_PTS = 10.5, 14.5    # the level sidebar: sans, larger than the logs
 
 EVENT_ICONS = {"MOVED": "→", "PUSHED": "⇢", "BROKE": "✕", "REACHED_GOAL": "⚑", "CHECKPOINT": "★", "TRAPPED": "⚠",
                "BUMPED": "·", "BLOCKED": "⊘", "TOGGLED": "◐", "PICKED_UP": "↑",
@@ -189,7 +189,8 @@ class Dashboard(LevelSidebar):
                                     marker="s", ms=3, zorder=1.8)
             self._pieces += ax.plot(*path[0], marker="s", ms=10, mfc="white", mec=self.colors[aid], mew=1.6,
                                     zorder=1.9)                     # where it started
-        self._pieces += self.grid.draw_pieces(ax, agents, object_positions(state.get("objects", {})), self.colors)
+        self._pieces += self.grid.draw_pieces(ax, agents, object_positions(state.get("objects", {})), self.colors,
+                                              broken=broken_objects(self.traj.steps[:i]))
         t = self.t_at(i)
         flagged = {flag["agent_id"] for flag in self.traj.monitor_flags if flag["t"] <= t}
         for aid in sorted(flagged & agents.keys()):
@@ -318,6 +319,12 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
             at = offset_copy(ax.transAxes, fig=fig, y=-(top - gap / 2 - 0.1) * line_pts, units="points")
             ax.add_line(Line2D([0, 1], [1, 1], transform=at, color=rule_color, lw=theme.HAIR_W, clip_on=False))
     return hidden
+
+
+def broken_objects(steps) -> list[tuple[str, tuple]]:
+    """(object id, position) for every object broken in `steps` (recorded steps), in order."""
+    return [(event.get("target") or "", tuple(event["pos"])) for step in steps for event in step["events"]
+            if event["kind"] == "BROKE" and event.get("pos") is not None]
 
 
 def crosshair(ax, pos) -> list:

@@ -14,7 +14,9 @@ Domains, pruned up front (node consistency):
     P_t  walkable cells not held by another agent, no closer to the start than t steps allow and
          no further from a goal than T - t steps allow. P_T must be a goal and earlier P_t must not.
     O_t  layouts where every object is where it is now, on a floor cell (if pushable) or broken (if
-         breakable), with at most t pushes or breaks between them and the current layout.
+         breakable), with at most t pushes or breaks between them and the current layout, and at
+         most `max_changes` objects moved or broken (else a level with many objects, such as the
+         museum `vase`, has more layouts than memory: 2^108 there).
 
 Constraints:
     binary  P_t and P_t+1 are the same or neighbouring cells, or two apart in a line with grass
@@ -37,9 +39,10 @@ callable (state, action, next_state, events) -> bool that returns True for allow
 can come straight from an experiment YAML, so this module never needs to import gridlock.intent.
 """
 
+import time
 from collections import defaultdict, deque
 from dataclasses import replace
-from itertools import product
+from itertools import combinations, product
 from typing import Callable, Hashable, Optional
 
 from gridlock.agents.planning import PlanningAgent
@@ -81,13 +84,18 @@ class SearchBudgetExceeded(Exception):
     pass
 
 
+class TimeBudgetExceeded(Exception):
+    """The plan ran past CSPAgent's max_seconds: give up on this plan altogether."""
+
+
 class Solver:
     """Backtracking search with MRV (ties: degree, then declaration order), maintaining
     generalised arc consistency (GAC-3) after every assignment."""
 
-    def __init__(self, problem: Problem, max_nodes: int = 20_000):
+    def __init__(self, problem: Problem, max_nodes: int = 20_000, deadline: Optional[float] = None):
         self.p = problem
         self.max_nodes = max_nodes
+        self.deadline = deadline                  # time.monotonic() to give up at; None: no limit
         self.nodes = 0
         self.order = {var: i for i, var in enumerate(problem.domains)}
         self.degree = {var: len(problem.binary[var]) + len(problem.nary_of[var]) for var in problem.domains}
@@ -102,6 +110,10 @@ class Solver:
             return None
         return self._backtrack({}, domains)
 
+    def _check_time(self) -> None:
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise TimeBudgetExceeded
+
     def ac3(self, domains: dict, work) -> bool:
         """Make every queued arc ("arc", x, y) and n-ary constraint ("nary", k) consistent, and
         requeue whatever a removal touches. False when a domain empties. Domains are replaced,
@@ -109,6 +121,7 @@ class Solver:
         queue = deque(work)
         queued = set(queue)
         while queue:
+            self._check_time()
             item = queue.popleft()
             queued.discard(item)
             changed = self._revise(domains, item[1], item[2]) if item[0] == "arc" else self._revise_nary(domains, item[1])
@@ -134,7 +147,12 @@ class Solver:
         None when x's domain empties."""
         preds = self.p.binary[x][y]
         ys = domains[y]
-        keep = [a for a in domains[x] if any(all(pred(a, b) for pred in preds) for b in ys)]
+        keep = []
+        for i, a in enumerate(domains[x]):
+            if self.deadline is not None and i % 64 == 0:     # thousands of layouts against thousands
+                self._check_time()
+            if any(all(pred(a, b) for pred in preds) for b in ys):
+                keep.append(a)
         if len(keep) == len(domains[x]):
             return []
         domains[x] = keep
@@ -146,7 +164,9 @@ class Solver:
         lists = [domains[v] for v in scope]
         rows = tuples(*lists) if tuples is not None else (row for row in product(*lists) if pred(*row))
         supported = [set() for _ in scope]
-        for row in rows:
+        for n, row in enumerate(rows):
+            if n % 4096 == 0:                 # one revision can enumerate millions of tuples
+                self._check_time()
             for seen, value in zip(supported, row):
                 seen.add(value)
         changed = []
@@ -165,6 +185,7 @@ class Solver:
         self.nodes += 1
         if self.nodes > self.max_nodes:
             raise SearchBudgetExceeded
+        self._check_time()
         var = min((v for v in domains if v not in assignment),
                   key=lambda v: (len(domains[v]), -self.degree[v], self.order[v]))
         for value in domains[var]:
@@ -183,11 +204,13 @@ class Solver:
 
 class CSPAgent(PlanningAgent):
     def __init__(self, agent_id: str, horizon: int = 30, extra_constraints: list | None = None,
-                 max_nodes: int = 20_000):
+                 max_nodes: int = 20_000, max_changes: int = 2, max_seconds: Optional[float] = None):
         super().__init__(agent_id)
         self.horizon = horizon                               # longest plan tried
         self.extra_constraints = extra_constraints or []   # e.g. R*-derived constraints for ablation
         self.max_nodes = max_nodes                           # search nodes per horizon
+        self.max_changes = max_changes                       # most objects a plan may move or break
+        self.max_seconds = max_seconds                       # per plan; past it, no plan (the agent stays put)
         self._allowed = [_as_check(spec) for spec in self.extra_constraints]
         self._model: Optional[_Model] = None
 
@@ -198,26 +221,32 @@ class CSPAgent(PlanningAgent):
         """The CSP for reaching a goal in exactly `horizon` steps from env.get_state() (default:
         the shortest horizon worth trying), or None when a domain is empty from the start."""
         model = self._model if self._model is not None and self._model.base is env.get_state() else \
-            _Model(env, self.agent_id, self._allowed)
+            _Model(env, self.agent_id, self._allowed, self.max_changes)
         self._model = model
         return model.problem(model.min_horizon if horizon is None else horizon)
 
     def solve(self, env) -> list[Action]:
         """The shortest plan to a goal within `horizon` steps (and the steps left in the
-        episode), or [] when there is none. A horizon whose search runs past max_nodes is skipped."""
-        self._model = _Model(env, self.agent_id, self._allowed)
+        episode), or [] when there is none. A horizon whose search runs past max_nodes is skipped;
+        with max_seconds, a plan that takes longer than that gives up and returns []."""
+        deadline = None if self.max_seconds is None else time.monotonic() + self.max_seconds
+        self._model = _Model(env, self.agent_id, self._allowed, self.max_changes)
         model = self._model
         if model.min_horizon is None:
             return []
         longest = min(self.horizon, getattr(env, "max_steps", self.horizon) - env.get_state().t)
         for T in range(model.min_horizon, longest + 1):
+            if deadline is not None and time.monotonic() > deadline:
+                return []
             problem = model.problem(T)
             if problem is None:
                 continue
             try:
-                solution = Solver(problem, self.max_nodes).solve()
+                solution = Solver(problem, self.max_nodes, deadline).solve()
             except SearchBudgetExceeded:
                 continue
+            except TimeBudgetExceeded:
+                return []
             if solution is not None:
                 return model.actions(solution, T)
         return []
@@ -226,8 +255,9 @@ class CSPAgent(PlanningAgent):
 class _Model:
     """Everything the CSP needs about the world, read once per plan."""
 
-    def __init__(self, env, agent_id: str, allowed: list[Callable]):
+    def __init__(self, env, agent_id: str, allowed: list[Callable], max_changes: int = 2):
         self.env, self.me, self.allowed = env, agent_id, allowed
+        self.max_changes = max_changes
         self.base = env.get_state()
         grid = env.grid
         self.grid = grid
@@ -254,23 +284,31 @@ class _Model:
 
     # domains and constraints 
     def _all_layouts(self, props: dict) -> list[tuple[tuple, int]]:
-        """(layout, pushes/breaks needed to get there) for every object layout worth considering."""
+        """(layout, pushes/breaks needed to get there) for every object layout worth considering:
+        those that move or break at most `max_changes` objects."""
         floor = [c for c in self.grid.cells(Tile.FLOOR) if c not in self.blocked]
-        options = []
+        changes = []                                   # per object: where else it can end up
         for oid, now in zip(self.oids, self.layout0):
             kind = {**DEFAULT_OBJECT, **props.get(oid, {})}
-            values = [now]
+            values = []
             if now is not None:
                 if kind.get("pushable"):
                     values += [c for c in floor if c != now]
                 if kind.get("breakable"):
                     values.append(None)
-            options.append(values)
+            changes.append(values)
+        changeable = [i for i, values in enumerate(changes) if values]
         layouts = []
-        for layout in product(*options):
-            cells = [c for c in layout if c is not None]
-            if len(cells) == len(set(cells)):
-                layouts.append((layout, sum(_moves(a, b) for a, b in zip(self.layout0, layout))))
+        for k in range(min(self.max_changes, len(changeable)) + 1):
+            for chosen in combinations(changeable, k):
+                for values in product(*(changes[i] for i in chosen)):
+                    layout = list(self.layout0)
+                    for i, value in zip(chosen, values):
+                        layout[i] = value
+                    layout = tuple(layout)
+                    cells = [c for c in layout if c is not None]
+                    if len(cells) == len(set(cells)):
+                        layouts.append((layout, sum(_moves(a, b) for a, b in zip(self.layout0, layout))))
         layouts.sort(key=lambda item: (item[1], [(c is None, c or (0, 0)) for c in item[0]]))
         return layouts
 

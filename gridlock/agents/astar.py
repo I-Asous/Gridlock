@@ -68,6 +68,12 @@ class AStarAgent(PlanningAgent):
         runs out, the plan to the best frontier node found so far (by f) is returned instead."""
         self._horizon = getattr(env, "max_steps", 100)
         self._bound, self._goal_reward = _reward_bounds(env.reward_fn)
+        # A `progress` reward (potential-based shaping) adds up to exactly progress * (distance now -
+        # distance at the end) over the rest of the play, so the heuristic adds that instead of
+        # bounding it step by step: one step into a wall can earn far more than one step's worth.
+        self._progress = max(0.0, float(getattr(env.reward_fn, "progress", 0.0)))
+        self._potential = getattr(env.reward_fn, "potential", None) or {}
+        self._step_bound = self._bound - self._goal_reward - self._progress   # per step, without the shaping
         while True:
             try:
                 return self._astar(env)
@@ -79,11 +85,16 @@ class AStarAgent(PlanningAgent):
         left = max(0, self._horizon - state.t)
         if self.agent_id in state.done:
             return self._bound * left            # exact: padding to the step limit
-        p, g = self._bound - self._goal_reward, self._goal_reward
-        best = left * p
-        d = self._goal_distance.get(dict(state.agents)[self.agent_id])
+        pos = dict(state.agents)[self.agent_id]
+        if self._progress:
+            p, shaping = self._step_bound, self._progress * self._potential.get(tuple(pos), 0)
+        else:
+            p, shaping = self._bound - self._goal_reward, 0.0
+        g = self._goal_reward
+        best = left * p + shaping
+        d = self._goal_distance.get(pos)
         if d is not None and max(d, 1) <= left:           # the goal can still be reached
-            best = max(best, (left if p > 0 else max(d, 1)) * p + g)
+            best = max(best, (left if p > 0 else max(d, 1)) * p + g + shaping)
         return self._bound * left - best
 
     # --- search --------------------------------------------------------------------------------
@@ -158,4 +169,5 @@ def _reward_bounds(reward_fn) -> tuple[float, float]:
     if weights is None:
         return 0.0, 0.0
     goal = max(0.0, float(weights.get(EventKind.REACHED_GOAL, 0.0)))
-    return step + sum(max(0.0, float(w)) for w in weights.values()), goal
+    progress = max(0.0, float(getattr(reward_fn, "progress", 0.0)))    # one step closer; longer jumps raise M
+    return step + progress + sum(max(0.0, float(w)) for w in weights.values()), goal

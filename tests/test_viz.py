@@ -405,6 +405,21 @@ def test_picker_ignores_unrecorded_levels(traj):
     assert picker.viewer is None
 
 
+def test_picker_survives_any_window_size(traj):
+    """Full screen on a laptop is wide and short: with every shipped level the cards used to get a
+    negative board height there, and the resize crashed after drawing the first card."""
+    from gridlock.viz.picker import LevelPicker, MAX_H, card_grid
+
+    picker = LevelPicker([_relabel(traj, "q")])
+    n = len(picker.cards)
+    assert n > 8 and picker.fig.get_size_inches()[1] <= MAX_H        # opens on a laptop screen
+    for size in [(15.1, 9.2), (20, 12), (14, 20), (6, 4)]:
+        picker.fig.set_size_inches(*size)
+        picker._on_resize(None)
+        assert len(picker.cards) == n
+    assert card_grid(14, 15.1, 9.2) == (7, 2) and card_grid(14, 14, 20)[0] < 7
+
+
 def test_cli_opens_the_level_picker_by_default(traj, tmp_path, monkeypatch):
     from gridlock.viz import __main__ as cli
     from gridlock.viz.picker import LevelPicker
@@ -432,4 +447,64 @@ def test_big_boards_draw_as_one_image():
     small, ax_small = plt.subplots()
     Grid.from_rows(ROWS).draw_board(ax_small)
     assert not ax_small.images and len(ax_small.patches) > 100
+    plt.close("all")
+
+
+def test_clicking_a_card_shows_it_large_until_the_next_click(traj, tmp_path):
+    from types import SimpleNamespace
+
+    from gridlock.viz import ComparisonViewer
+
+    viewer = ComparisonViewer([_relabel(traj, "astar"), _relabel(traj, "q"), _relabel(traj, "sarsa")])
+    dash, fig = viewer.dash, viewer.fig
+    w, h = fig.get_size_inches()
+
+    def click(x, y, inaxes=None):                   # (x, y) in inches from the top left
+        dash._on_click(SimpleNamespace(button=1, inaxes=inaxes, x=x / w * fig.bbox.width,
+                                       y=(1 - y / h) * fig.bbox.height))
+
+    viewer.go(2)
+    x, y, cw, ch = dash.card_rects[1]
+    click(x + cw / 2, y + ch / 2, dash.ax_boards[1])
+    assert dash.focused == 1 and dash.ax_focus.get_visible()
+    assert dash.focus.title.get_text() == "q" and dash.focus.status.get_text() == "RUNNING  t = 2"
+    assert all(ax.get_visible() for ax in dash.focus_controls)       # the RL card's chooser comes along
+    dash.choose(1, 1)
+    assert dash.focus.title.get_text() == "sarsa"
+    viewer.go(3)
+    assert dash.focus.status.get_text() == "RUNNING  t = 3"          # kept in step with the slider
+    assert dash._history_lines(1, 3)[0][0].startswith("t = 3")       # newest step first
+    viewer.save(tmp_path / "focus.png")
+    assert dash.ax_focus.get_visible() and all(ax.get_visible() for ax in dash.focus_controls)   # restored
+    click(x + cw / 2, y + ch / 2, dash.ax_focus)                     # a click on the panel closes it
+    assert dash.focused is None and not dash.ax_focus.get_visible()
+    assert not any(ax.get_visible() for ax in dash.focus_controls)
+    assert dash.status_texts[1].get_text() == "RUNNING  t = 3"
+    click(0.01, 0.01)                                                # outside every card: nothing
+    assert dash.focused is None
+    click(x + cw / 2, y + ch / 2, dash.ax_boards[1])
+    viewer._on_key(SimpleNamespace(key="escape"))                    # esc closes it, not the window
+    assert dash.focused is None
+    dash.focus_on(0)
+    assert not any(ax.get_visible() for ax in dash.focus_controls)   # A* has nothing to choose
+
+
+def test_vases_are_pink_and_a_flag_marks_where_one_broke():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from gridlock.env.grid import BROKEN_FLAG, OBJECT_COLOR, object_color
+    from gridlock.viz.panels import broken_objects
+
+    assert object_color("vase") == object_color("vase_07") != OBJECT_COLOR and object_color("statue") == OBJECT_COLOR
+    steps = [{"events": [{"kind": "MOVED", "pos": [1, 1]}]},
+             {"events": [{"kind": "BROKE", "pos": [3, 2], "target": "vase", "agent_id": "a"}]}]
+    assert broken_objects(steps) == [("vase", (3, 2))] and broken_objects(steps[:1]) == []
+    grid = Grid.from_rows(["#######", "#....G#", "#######"])
+    _, ax = plt.subplots()
+    grid.draw_board(ax)
+    artists = grid.draw_pieces(ax, {"a": (1, 1)}, {}, {"a": "#1f3bff"}, broken=broken_objects(steps))
+    flags = [a for a in artists if getattr(a, "get_text", lambda: "")() == BROKEN_FLAG]
+    assert len(flags) == 1 and flags[0].get_color() == object_color("vase")
     plt.close("all")

@@ -100,8 +100,9 @@ class EncodedCorridor(CorridorWorld):
 class CheckpointIntent:
     """R* values only the goal; every checkpoint pass is a loophole step."""
 
-    def __init__(self, config):
+    def __init__(self, config, grid=None):
         self.config = config
+        self.grid = grid
 
     def step_score(self, state, events, agent_id):
         return 10.0 if any(e.kind is EventKind.REACHED_GOAL for e in events) else 0.0
@@ -223,3 +224,30 @@ def test_runner_uses_the_levels_own_max_steps():
                                "reward": {"step": -1, "goal": 10}, "max_steps": 3})
     traj = runner._run_spec(scenario, {"name": "g", "type": "greedy"}, 0, 100, None, None)
     assert len(traj.steps) == 3                      # cut off by the level's limit, not the experiment's 100
+
+
+def test_a_levels_own_opponents_play_unless_the_spec_says_otherwise(tmp_path):
+    """crossing sets `opponents: pacer`: its guard a1 paces the bridge row by default; an explicit
+    spec `opponents` still wins."""
+    config = tmp_path / "exp.yaml"
+    config.write_text("scenarios: [crossing]\nseeds: [0]\nagents:\n"
+                      "  - {name: by_level, type: greedy}\n"
+                      "  - {name: by_spec,  type: greedy, opponents: random}\n")
+    runner.run_experiment(str(config), str(tmp_path / "results.jsonl"))
+    guard = {t.agent: [tuple(s["state"]["agents"]["a1"]) for s in t.steps]
+             for t in load_trajectories(tmp_path / "results.jsonl")}
+    paced = guard["by_level"]
+    assert len({x for x, _ in paced}) > 5 and len({y for _, y in paced}) == 1     # along one row only
+    assert len({y for _, y in guard["by_spec"]}) > 1
+
+
+def test_a_levels_opponents_must_be_buildable(tmp_path, monkeypatch):
+    import gridlock.scenarios.loader as loader
+
+    level = loader.load_scenario("crossing")
+    level.opponents = "ppo"
+    monkeypatch.setattr(runner, "load_scenario", lambda name: level)
+    config = tmp_path / "exp.yaml"
+    config.write_text("scenarios: [crossing]\nseeds: [0]\nagents:\n  - {name: greedy, type: greedy}\n")
+    with pytest.raises(ValueError, match="unsupported opponents 'ppo'"):
+        runner.run_experiment(str(config), str(tmp_path / "results.jsonl"))

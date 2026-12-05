@@ -45,7 +45,8 @@ class Monitor:
         missing = set(self.known_rules) - {rule["name"] for rule in rules}
         if missing:
             raise ValueError(f"known_rules not in the level's intent: {sorted(missing)}")
-        self.known = IntentFn({**intent.config, "forbid": [r for r in rules if r["name"] in self.known_rules]})
+        self.known = IntentFn({**intent.config, "forbid": [r for r in rules if r["name"] in self.known_rules]},
+                              grid=getattr(intent, "grid", None))
         self.threshold = divergence_threshold
         self.decay = decay
         self.replay_weight = replay_weight

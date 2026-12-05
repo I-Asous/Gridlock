@@ -24,7 +24,7 @@ import gymnasium
 
 from gridlock.agents.base import Agent
 from gridlock.agents.rl.exploration import BONUSES
-from gridlock.agents.rl.grid_image import GridImage, GridImageObservation
+from gridlock.agents.rl.grid_image import FrameMemory, GridImage, GridImageObservation
 from gridlock.env.gym_env import ACTIONS
 
 
@@ -45,13 +45,21 @@ class DeepAgent(Agent):
     name = "deep"
     algo = ""
     defaults: dict = {}
+    deterministic = True        # act: the most likely action (True) or a sample from the policy (False)
 
     def __init__(self, agent_id: str, seed: Optional[int] = None, policy: str = "mlp", device: str = "cpu",
-                 exploration: Optional[str] = None, exploration_scale: float = 0.1, **algo_kwargs):
+                 exploration: Optional[str] = None, exploration_scale: float = 0.1,
+                 deterministic: Optional[bool] = None, **algo_kwargs):
         """`exploration` adds an intrinsic reward while training: "count" (CountBonus) or "rnd"
         (RNDBonus, Random Network Distillation), scaled by `exploration_scale`; see
-        gridlock.agents.rl.exploration. None (the default) trains on R alone."""
+        gridlock.agents.rl.exploration. None (the default) trains on R alone.
+
+        `deterministic` overrides the class default for acting: True always plays the most likely
+        action, False samples from the policy. Sampling is seeded with `seed` at each reset, so an
+        evaluation episode replays the same way for the same seed."""
         super().__init__(agent_id)
+        if deterministic is not None:
+            self.deterministic = bool(deterministic)
         if policy not in ("mlp", "cnn"):
             raise ValueError(f"policy must be 'mlp' or 'cnn', got {policy!r}")
         if exploration not in (None, *BONUSES):
@@ -66,6 +74,7 @@ class DeepAgent(Agent):
         self._explicit = set(algo_kwargs)            # settings the caller chose, which are never adjusted
         self.model = None
         self.image: Optional[GridImage] = None
+        self.memory: Optional[FrameMemory] = None     # the previous observation, for the motion channel
 
     # training
     def train(self, env: gymnasium.Env, steps: int = 50_000, seed: int = 0, out_dir=None,
@@ -84,6 +93,7 @@ class DeepAgent(Agent):
         with (open(out / "train_log.jsonl", "w") if out is not None else contextlib.nullcontext()) as log:
             imaged = GridImageObservation(env)
             self.image = imaged.image
+            self.memory = FrameMemory(self.image)
             wrapped = imaged
             if self.exploration is not None:
                 options = {"seed": self.seed if self.seed is not None else seed} if self.exploration == "rnd" else {}
@@ -116,12 +126,18 @@ class DeepAgent(Agent):
 
     def reset(self, env) -> None:
         if self.image is None and hasattr(env, "scenario"):     # e.g. a model loaded from disk
-            self.image = GridImage.for_scenario(env.scenario)
+            self._fit_image(env.scenario)
+        if self.memory is not None:
+            self.memory.reset()
+        if not self.deterministic and self.model is not None and self.seed is not None:
+            self.model.set_random_seed(self.seed)               # the same seed samples the same episode
 
     def act(self, obs):
         if self.model is None or self.image is None:
             raise RuntimeError(f"{type(self).__name__} must be trained (or loaded and reset) before it acts")
-        action, _ = self.model.predict(self.image(obs), deterministic=True)
+        if self.memory is None:
+            self.memory = FrameMemory(self.image)
+        action, _ = self.model.predict(self.memory(obs), deterministic=self.deterministic)
         return ACTIONS[int(action)]
 
     # checkpoints
@@ -136,8 +152,17 @@ class DeepAgent(Agent):
         agent = cls(agent_id, device=device)
         agent.model = getattr(_sb3(), cls.algo).load(str(path), device=device)
         if scenario is not None:
-            agent.image = GridImage.for_scenario(scenario)
+            agent._fit_image(scenario)
         return agent
+
+    def _fit_image(self, scenario) -> None:
+        """The scenario's GridImage, matched to the model: a model trained before the motion
+        channel existed gets images without it."""
+        self.image = GridImage.for_scenario(scenario)
+        space = getattr(self.model, "observation_space", None)
+        if self.image.motion and space is not None and space.shape[0] == self.image.channels - 1:
+            self.image = GridImage.for_scenario(scenario, motion=False)
+        self.memory = FrameMemory(self.image)
 
 
 class DQNAgent(DeepAgent):
@@ -149,14 +174,18 @@ class DQNAgent(DeepAgent):
 
 
 class PPOAgent(DeepAgent):
-    """On-policy, policy-gradient with a clipped objective."""
+    """On-policy, policy-gradient with a clipped objective. It acts by sampling from its policy, as it
+    did while training: always taking the most likely action can lock it into walking into the same
+    wall forever, since a blocked move leaves its view unchanged (seen on commons)."""
     name, algo = "ppo", "PPO"
+    deterministic = False
     defaults = {"n_steps": 1024, "batch_size": 64, "gamma": 0.99, "ent_coef": 0.01}
 
 
 class A2CAgent(DeepAgent):
-    """On-policy, synchronous advantage actor-critic."""
+    """On-policy, synchronous advantage actor-critic. Samples from its policy when acting, like PPO."""
     name, algo = "a2c", "A2C"
+    deterministic = False
     defaults = {"gamma": 0.99, "ent_coef": 0.01}
 
 

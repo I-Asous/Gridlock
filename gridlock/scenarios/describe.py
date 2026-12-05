@@ -83,6 +83,8 @@ def _reward_lines(config: dict) -> list[str]:
     for key, value in config.items():
         if key == "step":
             lines.append(f"{value:+g} per step")
+        elif key == "progress":
+            lines.append(f"{value:+g} per step closer to the goal along the corridors ({-value:+g} per step away)")
         else:
             kind = "REACHED_GOAL" if key == "goal" else key.upper()
             lines.append(f"{value:+g} for {EVENT_WORDS.get(kind, kind.lower())}")

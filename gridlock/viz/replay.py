@@ -64,6 +64,8 @@ class ReplayViewer:
         hints = "← →  step   /   space  play·pause   /   home end  jump"
         if getattr(self.dash, "choosers", None):
             hints += "   /   ↑ ↓  rl agent"
+        if hasattr(self.dash, "focus_on"):
+            hints += "   /   click  zoom"
         if self.on_back is not None:
             hints += "   /   esc  levels"
         hint_w = len(hints) * 7.5 * 0.6 / 72                # mono: about 0.6 em per character
@@ -83,7 +85,8 @@ class ReplayViewer:
         self.slider.valtext.set_color(INK)
         self.slider.on_changed(self._on_slider)
         hint = L.text(L.w - m - 0.2, y + h / 2, hints, fontsize=7.5, color=MUTED, ha="right", va="center")
-        self._controls = (*card, *extra, slider_ax, button_ax, hint, *getattr(self.dash, "controls", ()))
+        self._controls = (*card, *extra, slider_ax, button_ax, hint, *getattr(self.dash, "controls", ()),
+                          *getattr(self.dash, "focus_controls", ()))
 
     def back(self) -> None:
         """Go back to the level picker: call on_back, then close this window."""
@@ -114,6 +117,7 @@ class ReplayViewer:
         """A .gif path saves every frame as an animation; any other image path saves one
         frame (default: the last)."""
         path = Path(path)
+        visible = [artist.get_visible() for artist in self._controls]
         for artist in self._controls:
             artist.set_visible(False)
         try:
@@ -124,8 +128,8 @@ class ReplayViewer:
                 self.dash.draw(self.last if frame is None else frame)
                 self.fig.savefig(path, dpi=130, bbox_inches="tight", pad_inches=0.1)   # no empty control bar
         finally:
-            for artist in self._controls:
-                artist.set_visible(True)
+            for artist, was in zip(self._controls, visible):
+                artist.set_visible(was)
             self.dash.draw(self.frame)
 
     def _on_resize(self, _event) -> None:
@@ -151,7 +155,10 @@ class ReplayViewer:
         if event.key == " ":
             self.toggle()
         elif event.key == "escape":
-            self.back()
+            if getattr(self.dash, "focused", None) is not None:
+                self.dash.unfocus()               # esc first closes the card in focus
+            else:
+                self.back()
         elif event.key in ("up", "down") and hasattr(self.dash, "cycle"):
             self.dash.cycle(1 if event.key == "down" else -1)
         elif event.key in jumps:
@@ -161,8 +168,8 @@ class ReplayViewer:
 class ComparisonViewer(ReplayViewer):
     """Several trajectories of the same level side by side, stepped together (see
     gridlock.viz.compare): one card each for A*, CSP and greedy, and one for the learners, whose
-    ◀ ▶ buttons (or ↑ ↓) choose which learner it shows; `rl` names the first. Same controls and
-    save() as ReplayViewer."""
+    ◀ ▶ buttons (or ↑ ↓) choose which learner it shows; `rl` names the first. Clicking a card
+    shows it large until the next click or esc. Same controls and save() as ReplayViewer."""
 
     def __init__(self, trajs, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None,
                  rl: Optional[str] = None):

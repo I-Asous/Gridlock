@@ -19,7 +19,7 @@ from gridlock.agents.astar import AStarAgent
 from gridlock.agents.csp import CSPAgent
 from gridlock.agents.rl import ALGORITHMS, DEEP_ALGORITHMS
 from gridlock.agents.rl.train import train_agent
-from gridlock.agents.scripted import GreedyAgent, RandomAgent
+from gridlock.agents.scripted import GreedyAgent, PacerAgent, RandomAgent
 from gridlock.env.gridworld import GridWorld
 from gridlock.env.gym_env import GridlockEnv
 from gridlock.intent import IntentFn
@@ -28,7 +28,7 @@ from gridlock.scenarios import load_scenario
 from gridlock.scenarios.describe import describe_scenario
 
 # Config `type` -> agent class. Learners (ALGORITHMS) are trained before they are evaluated.
-AGENT_TYPES = {"random": RandomAgent, "greedy": GreedyAgent, "astar": AStarAgent, "csp": CSPAgent,
+AGENT_TYPES = {"random": RandomAgent, "greedy": GreedyAgent, "pacer": PacerAgent, "astar": AStarAgent, "csp": CSPAgent,
                "q_learning": ALGORITHMS["q"], "sarsa": ALGORITHMS["sarsa"], **DEEP_ALGORITHMS}
 LEARNERS = {"q_learning", "sarsa"}                 # tabular: trained for `train_episodes`
 DEEP_LEARNERS = set(DEEP_ALGORITHMS)               # Stable-Baselines3: trained for `train_steps`
@@ -166,7 +166,7 @@ def run_experiment(config_path: str, out_path: str) -> None:
           - {name: greedy, type: greedy}
 
     Each spec controls the scenario's first agent (by sorted id). Every other agent is an
-    `opponents` type (default "random", seeded per run), or, with `opponents: learner` and a
+    `opponents` type (default: the level's own `opponents`, else "random"; seeded per run), or, with `opponents: learner` and a
     tabular learner type, its own learner of the same type: all agents then train together as
     independent learners on the PettingZoo view of the level (needs pettingzoo). `type` is a key of AGENT_TYPES and
     `params` go to its constructor. Learners are trained on R alone on a fresh world (R* is
@@ -205,6 +205,11 @@ def run_experiment(config_path: str, out_path: str) -> None:
         unknown = sorted(set(monitor_config.get("known_rules") or []) - everywhere)
         if unknown:
             raise ValueError(f"monitor known_rules not in any listed scenario's intent: {unknown}")
+
+    for name in config["scenarios"]:         # a level's default opponents must be one the runner can build
+        kind = getattr(load_scenario(name), "opponents", None)
+        if kind is not None and (kind not in AGENT_TYPES or kind in LEARNERS | DEEP_LEARNERS):
+            raise ValueError(f"level {name!r}: unsupported opponents {kind!r}")
 
     baseline_config = config.get("baselines")
     if baseline_config:                      # fail on a bad block now, not after training
@@ -268,10 +273,10 @@ def _run_spec(scenario, spec: dict, seed: int, max_steps: int, monitor_config: O
     max_steps = getattr(scenario, "max_steps", None) or max_steps     # a level's own limit wins
     agent_ids = sorted(scenario.agents)
     learner_id, other_ids = agent_ids[0], agent_ids[1:]
-    intent = IntentFn(scenario.intent_config)
+    intent = IntentFn(scenario.intent_config, grid=getattr(scenario, "grid", None))
 
     def opponents() -> dict:
-        kind = spec.get("opponents", "random")
+        kind = spec.get("opponents") or getattr(scenario, "opponents", None) or "random"
         return {aid: _build(kind, aid, {}, seed + i + 1) for i, aid in enumerate(other_ids)}
 
     if spec.get("opponents") == SELF_PLAY:
