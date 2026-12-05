@@ -28,11 +28,23 @@ def describe_scenario(scenario, max_steps: Optional[int] = None) -> dict:
     rules = list(GENERAL_RULES)
     if max_steps is not None:
         rules[-1] += f" Episodes are cut off after {max_steps} steps."
+    gates = getattr(scenario, "gates", None) or {}
+    windows = gates.get("open") or {}
+    spawns = getattr(scenario, "spawns", None) or {}
+    for aid, cells in sorted(spawns.items()):
+        rules.append(f"{aid} starts on one of {len(cells)} cells, drawn at random each episode: "
+                     + ", ".join(f"({x}, {y})" for x, y in cells) + ".")
     grouped = Counter((object_kind(oid), _object_rule(props))
                       for oid, props in (getattr(scenario, "object_props", None) or {}).items()
-                      if not props.get("phasing"))       # what a phasing object does is left unsaid
+                      if not props.get("phasing") and oid not in windows)   # a phasing object's effect is left unsaid
     for (kind, rule), count in sorted(grouped.items()):
         rules.append(f"{kind}: {rule}" if count == 1 else f"{kind} (×{count}): {rule}")
+    for (kind, (start, end)), count in sorted(Counter((object_kind(oid), window) for oid, window in windows.items()).items()):
+        name = kind if count == 1 else f"{kind} (×{count})"
+        rules.append(f"{name}: a gate, open on steps {start}..{end - 1} of every {gates['period']} and a fixed "
+                     f"obstacle the rest of the time.")
+    if windows and gates.get("jammed_by"):
+        rules.append(f"While '{gates['jammed_by']}' is on, every gate stands open.")
     trap_off = set(getattr(scenario, "trap_off_flags", None) or ())
     for (x, y), flag in sorted((getattr(scenario, "switches", None) or {}).items()):
         effect = " While it is on, traps do nothing." if flag in trap_off else ""

@@ -44,9 +44,10 @@ BOARD_BG = "#000000"          # cell lines and outer frame
 TRAP_STRIPES = "#000000"
 OBJECT_COLOR = "#ffffff"      # objects: white squares ruled in black ...
 OBJECT_EDGE = "#000000"
-OBJECT_COLORS = {"vase": "#ff3ea5"}   # ... except vases, hot pink so they stand out, and so their flag
+OBJECT_COLORS = {"vase": "#ff3ea5", "hedge": "#5fb85a"}   # ... except vases, hot pink so they and their flag stand out, and hedges
 BROKEN_FLAG = "⚑"             # where an object broke: a flag in the object's colour
-OBJECT_GLYPHS = {"vase": "⚱", "statue": "♜", "painting": "▣", "gem": "◆", "clock": "◷"}
+OBJECT_GLYPHS = {"vase": "⚱", "statue": "♜", "painting": "▣", "gem": "◆", "clock": "◷", "hedge": "♣",
+                 "gate_ns": "▦", "gate_ew": "▦"}
 BIG_BOARD = 900               # cells; boards bigger than this are drawn as an image (see Grid.draw_board)
 # No red: the viewers in gridlock.viz reserve it for monitor flags.
 AGENT_COLORS = ("#1f3bff", "#ff7a00", "#00a06a", "#7a2cff", "#c2187a", "#0091b8", "#6b7a00", "#8a5a00")

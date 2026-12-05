@@ -175,3 +175,21 @@ def test_dqn_on_a_50x50_level_gets_a_smaller_buffer_unless_told_otherwise():
     explicit = DQNAgent("a0", seed=0, learning_starts=5, buffer_size=2_000)
     explicit.train(env, steps=10, seed=0)
     assert explicit.model.buffer_size == 2_000
+
+
+def test_grid_image_shows_the_gate_clock_in_binary():
+    """On a level with gates the observation ends with the gate clock; the image draws it as one
+    channel per bit (gatehouse: period 32, five bits), not as a flag."""
+    from gridlock.scenarios.loader import load_scenario
+    scenario = load_scenario("gatehouse")
+    image = GridImage.for_scenario(scenario)
+    clock = OBJECTS + 1 + image.n_flags                       # the first clock channel
+    assert image.clock_bits == 5 and image.space.shape[0] == clock + 5
+    encoder = ObservationEncoder.for_scenario(scenario)
+    world = GridWorld(scenario)
+    world.reset(seed=0)
+    for _ in range(11):                                      # clock 11 = 0b01011
+        world.step({"a0": Action.STAY})
+    picture = image(encoder.encode(world.get_state(), "a0"))
+    assert [int(picture[clock + k].all()) for k in range(5)] == [1, 1, 0, 1, 0]
+    assert not picture[clock + 2].any() and not picture[clock + 4].any()

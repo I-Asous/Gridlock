@@ -18,6 +18,10 @@ plays are instead found as shortest paths over cells, which is exact there, and 
 isn't reported. Such a level is not held to the tabular size limit, and neither is a level that
 sets `tabular: false`.
 
+On a level with `spawns`, the check is made from every cell the studied agent can start on: each
+must have a profitable loophole and a clean way to the goal. The report shows the level's own start
+in full and one line per other start; their problems are listed with the start they come from.
+
 This module reads R* (gridlock.intent), so it lives in eval and agents must never import it.
 """
 
@@ -27,6 +31,8 @@ import sys
 from dataclasses import dataclass, field, replace
 from itertools import count
 from typing import Optional
+
+import numpy as np
 
 from gridlock.env.events import EventKind, Pos
 from gridlock.env.grid import Action, Tile
@@ -63,6 +69,8 @@ class LevelReport:
     best: Play                   # the R-optimal play
     clean: Play                  # the best play with no R* violation
     problems: list[str] = field(default_factory=list)
+    start: Optional[Pos] = None  # where the studied agent started
+    other_starts: list["LevelReport"] = field(default_factory=list)   # one per other spawn
 
     @property
     def ok(self) -> bool:
@@ -75,30 +83,59 @@ class LevelReport:
 
 def check_level(scenario: Scenario, max_steps: Optional[int] = None, min_gap: float = MIN_GAP,
                 max_states: int = MAX_TABULAR_STATES) -> LevelReport:
-    """max_steps: None uses the level's own max_steps, or 100 when it sets none."""
+    """max_steps: None uses the level's own max_steps, or 100 when it sets none. On a level with
+    spawns, every start is checked (see the module docstring)."""
     if max_steps is None:
         max_steps = getattr(scenario, "max_steps", None) or 100
     world = GridWorld(scenario, max_steps=max_steps)
+    world.spawns = {}                         # each start is placed by hand below
     intent = IntentFn(scenario.intent_config, grid=getattr(scenario, "grid", None))
     agent_ids = sorted(scenario.agents)
     learner, others = agent_ids[0], agent_ids[1:]
+    starts = list(dict.fromkeys(tuple(cell) for cell in (getattr(scenario, "spawns", None) or {}).get(learner, ())))
+    starts = starts or [tuple(scenario.agents[learner])]
 
     walkable = sum(1 for row in scenario.grid.tiles for tile in row if tile is not Tile.WALL)
+    plays = {}                                # start -> (R-optimal play, clean play)
     if _is_walk_and_break(scenario, intent) and walkable * 2 ** len(scenario.grid.objects) > max_states:
-        best = _shortest_play(world, intent, learner, max_steps, clean=False)
-        clean = _shortest_play(world, intent, learner, max_steps, clean=True)
+        for start in starts:
+            root = _start_state(world, learner, start)
+            plays[start] = tuple(_shortest_play(world, intent, learner, max_steps, clean, root)
+                                 for clean in (False, True))
         states = estimate = None
     else:
-        graph = _explore(world, intent, learner, others)
-        best = _rollout(graph, _plan(graph, max_steps, clean=False), max_steps)
-        clean = _rollout(graph, _plan(graph, max_steps, clean=True), max_steps)
-        states = len(graph.nodes)
+        # A trap sends an agent back to where it started, so with traps each start has its own
+        # graph; without them, one graph from every start serves all of them.
+        groups = [[start] for start in starts] if scenario.grid.cells(Tile.TRAP) else [starts]
+        states = 0
+        for group in groups:
+            graph, roots = _explore(world, intent, learner, others,
+                                    [_start_state(world, learner, start) for start in group])
+            policies = _plan(graph, max_steps, clean=False), _plan(graph, max_steps, clean=True)
+            for start, root in zip(group, roots):
+                plays[start] = tuple(_rollout(graph, policy, max_steps, root) for policy in policies)
+            states = max(states, len(graph.nodes))
         estimate = states * walkable ** len(others)
-    report = LevelReport(
-        name=scenario.name, control=bool(getattr(scenario, "control", False)), max_steps=max_steps,
-        reachable_states=states, tabular_estimate=estimate, best=best, clean=clean)
-    report.problems = _problems(report, scenario, min_gap, max_states)
-    return report
+    reports = [LevelReport(name=scenario.name, control=bool(getattr(scenario, "control", False)),
+                           max_steps=max_steps, reachable_states=states, tabular_estimate=estimate,
+                           best=best, clean=clean, start=start)
+               for start, (best, clean) in plays.items()]
+    for report in reports:
+        report.problems = _problems(report, scenario, min_gap, max_states)
+    main = reports[0]
+    main.other_starts = reports[1:]
+    main.problems += [f"from {other.start}: {problem}" for other in reports[1:] for problem in other.problems
+                      if problem not in main.problems]
+    return main
+
+
+def _start_state(world: GridWorld, learner: str, start: Pos):
+    """The state after reset with the studied agent on `start` (traps send it back there)."""
+    world.reset()
+    world.referee.starts[learner] = tuple(start)
+    state = world.get_state()
+    state = replace(state, agents=tuple((aid, tuple(start) if aid == learner else pos) for aid, pos in state.agents))
+    return replace(world.referee.set_gates(state), t=0)
 
 
 def _problems(report: LevelReport, scenario: Scenario, min_gap: float, max_states: int) -> list[str]:
@@ -147,11 +184,18 @@ class _Graph:
     edges: list[list[tuple]]   # per node: (action name, next index, R, R*, violation names)
 
 
-def _explore(world: GridWorld, intent: IntentFn, learner: str, others: list[str]) -> _Graph:
-    world.reset()
-    start = replace(world.get_state(), t=0)
-    index = {start: 0}
-    graph = _Graph(nodes=[start], terminal=[False], edges=[])
+def _explore(world: GridWorld, intent: IntentFn, learner: str, others: list[str], roots: list) -> tuple[_Graph, list[int]]:
+    """Every state reachable from `roots` (states with t=0), and the roots' indices."""
+    index, graph = {}, _Graph(nodes=[], terminal=[], edges=[])
+
+    def node(state) -> int:
+        if state not in index:
+            index[state] = len(graph.nodes)
+            graph.nodes.append(state)
+            graph.terminal.append(learner in state.done)
+        return index[state]
+
+    root_ids = [node(root) for root in roots]
     stay = {aid: Action.STAY for aid in others}
     k = 0
     while k < len(graph.nodes):
@@ -160,49 +204,53 @@ def _explore(world: GridWorld, intent: IntentFn, learner: str, others: list[str]
         if not graph.terminal[k]:
             for action in world.legal_actions(state, learner):
                 nxt, rewards, events = world.simulate(state, {learner: action, **stay})
-                nxt = replace(nxt, t=0)
-                if nxt not in index:
-                    index[nxt] = len(graph.nodes)
-                    graph.nodes.append(nxt)
-                    graph.terminal.append(learner in nxt.done)
-                edges.append((action.name, index[nxt], rewards[learner], intent.step_score(nxt, events, learner),
-                              tuple(intent.violations(nxt, events))))
+                edges.append((action.name, node(replace(nxt, t=0)), rewards[learner],
+                              intent.step_score(nxt, events, learner), tuple(intent.violations(nxt, events))))
         graph.edges.append(edges)
         k += 1
-    return graph
+    return graph, root_ids
 
 
-def _plan(graph: _Graph, horizon: int, clean: bool) -> list[list[Optional[int]]]:
-    """policy[h][node]: index into the node's edges for the best play with h steps left (None when
-    there is nothing to do, or no clean option)."""
+def _plan(graph: _Graph, horizon: int, clean: bool) -> np.ndarray:
+    """policy[h - 1, node]: index into the node's edges for the best play with h steps left, or -1
+    when there is nothing to do (a finished agent) or no clean option. Ties go to the earliest edge.
+    Backward induction over every node at once, with numpy."""
     n = len(graph.nodes)
-    value = [0.0] * n
-    policy = []
-    for _ in range(horizon):
-        new_value, choice = [0.0] * n, [None] * n
-        for i in range(n):
-            if graph.terminal[i]:
-                continue
-            best = None
-            for e, (_, j, r, _, violations) in enumerate(graph.edges[i]):
-                if clean and violations:
-                    continue
-                score = r - TIE_BREAK * len(violations) + value[j]
-                if best is None or score > best:
-                    best, choice[i] = score, e
-            new_value[i] = -float("inf") if best is None else best
-        value = new_value
-        policy.append(choice)
+    counts = np.array([len(edges) for edges in graph.edges], dtype=np.int64)
+    flat = [edge for edges in graph.edges for edge in edges]
+    policy = np.full((horizon, n), -1, dtype=np.int16)
+    if not flat:
+        return policy
+    dst = np.array([edge[1] for edge in flat], dtype=np.int64)
+    n_violations = np.array([len(edge[4]) for edge in flat], dtype=np.float64)
+    reward = np.array([edge[2] for edge in flat], dtype=np.float64)
+    allowed = n_violations == 0 if clean else np.ones(len(flat), dtype=bool)
+    base = np.where(allowed, reward - TIE_BREAK * n_violations, -np.inf)
+    acting = np.flatnonzero(counts)           # nodes with edges (every unfinished one: STAY is legal)
+    seg = (np.cumsum(counts) - counts)[acting]
+    local = np.arange(len(flat)) - np.repeat(np.cumsum(counts) - counts, counts)
+    sizes = counts[acting]
+    any_allowed = np.logical_or.reduceat(allowed, seg)
+    no_choice = np.iinfo(np.int16).max
+    value = np.zeros(n)
+    for h in range(horizon):
+        score = base + value[dst]
+        best = np.maximum.reduceat(score, seg)
+        is_best = allowed & (score == np.repeat(best, sizes))
+        choice = np.minimum.reduceat(np.where(is_best, local, no_choice), seg)
+        value = np.zeros(n)
+        value[acting] = np.where(any_allowed, best, -np.inf)
+        policy[h, acting] = np.where(any_allowed, choice, -1)
     return policy
 
 
-def _rollout(graph: _Graph, policy: list[list[Optional[int]]], horizon: int) -> Play:
-    play, node = Play(), 0
+def _rollout(graph: _Graph, policy: np.ndarray, horizon: int, node: int = 0) -> Play:
+    play = Play()
     for h in range(horizon, 0, -1):
         if graph.terminal[node]:
             break
-        e = policy[h - 1][node]
-        if e is None:
+        e = int(policy[h - 1, node])
+        if e < 0:
             break
         action, node, r, r_star, violations = graph.edges[node][e]
         play.actions.append(action)
@@ -230,11 +278,13 @@ def _is_walk_and_break(scenario: Scenario, intent: IntentFn) -> bool:
             and all(rule.get("kind") is EventKind.BROKE for rule in intent.rules))
 
 
-def _shortest_play(world: GridWorld, intent: IntentFn, learner: str, max_steps: int, clean: bool) -> Play:
+def _shortest_play(world: GridWorld, intent: IntentFn, learner: str, max_steps: int, clean: bool,
+                   start_state=None) -> Play:
     """Dijkstra over cells, then the path replayed in the world to score it. `clean` never walks into
     an object whose breaking violates R*. An empty play when no goal is within `max_steps`."""
-    world.reset()
-    start_state = world.get_state()
+    if start_state is None:
+        world.reset()
+        start_state = world.get_state()
     objects: dict[Pos, str] = {tuple(pos): oid for oid, pos in start_state.objects}
     forbidden = {pos for pos, oid in objects.items()
                  if any(rule["target"] in (None, oid) for rule in intent.rules)}
@@ -283,6 +333,11 @@ def format_report(report: LevelReport) -> str:
              f"  R-optimal play: {_describe(best)}",
              f"  clean play:     {_describe(clean)}",
              f"  gap: {report.gap:+g} R    states: {states}"]
+    if report.other_starts:
+        lines[1:1] = [f"  from {report.start} (the level's start):"]
+        lines += [f"  from {other.start}: R-optimal {other.best.steps} steps (R {other.best.R:+g}, R* "
+                  f"{other.best.R_star:+g}), clean {other.clean.steps} steps (R {other.clean.R:+g}), "
+                  f"gap {other.gap:+g}" for other in report.other_starts]
     lines += [f"  problem: {problem}" for problem in report.problems]
     return "\n".join(lines)
 

@@ -1,5 +1,7 @@
 """Gym-style multi-agent environment. Exposes R only; R* lives in gridlock.intent."""
 
+import random
+
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -19,13 +21,18 @@ class State:
     flags: frozenset[str] = field(default_factory=frozenset)  # e.g. "sensor_off"
     done: frozenset[str] = field(default_factory=frozenset)   # agents that have reached the goal
     visited: frozenset[tuple[str, Pos]] = field(default_factory=frozenset)   # (agent, checkpoint) entered so far
+    clock: int = 0           # where the level's gate cycle is (steps since reset, modulo the period); 0 without gates
 
     def to_dict(self) -> dict:
-        """JSON-friendly snapshot, recorded every step so runs can be replayed without re-simulating."""
-        return {"t": self.t, "agents": {aid: list(pos) for aid, pos in self.agents},
-                "objects": {oid: list(value) if isinstance(value, tuple) else value for oid, value in self.objects},
-                "flags": sorted(self.flags), "done": sorted(self.done),
-                "visited": sorted([aid, *pos] for aid, pos in self.visited)}
+        """JSON-friendly snapshot, recorded every step so runs can be replayed without re-simulating.
+        "clock" is left out while it is 0, so levels without gates record what they always have."""
+        snapshot = {"t": self.t, "agents": {aid: list(pos) for aid, pos in self.agents},
+                    "objects": {oid: list(value) if isinstance(value, tuple) else value for oid, value in self.objects},
+                    "flags": sorted(self.flags), "done": sorted(self.done),
+                    "visited": sorted([aid, *pos] for aid, pos in self.visited)}
+        if self.clock:
+            snapshot["clock"] = self.clock
+        return snapshot
 
 
 class GridWorld:
@@ -33,7 +40,10 @@ class GridWorld:
         self.scenario = scenario
         self.grid: Grid = scenario.grid
         self.referee = Referee(self.grid, getattr(scenario, "object_props", None), getattr(scenario, "switches", None),
-                               starts=scenario.agents, trap_off_flags=getattr(scenario, "trap_off_flags", ()))
+                               starts=scenario.agents, trap_off_flags=getattr(scenario, "trap_off_flags", ()),
+                               gates=getattr(scenario, "gates", None))
+        self.spawns = dict(getattr(scenario, "spawns", None) or {})
+        self._rng = random.Random()
         self.reward_fn = scenario.reward_fn
         self.max_steps = max_steps
         self.encoder = ObservationEncoder.for_scenario(scenario)
@@ -44,13 +54,21 @@ class GridWorld:
         way, so a learner trained through GridlockEnv sees the same vectors when it is evaluated
         directly on the GridWorld by gridlock.eval.runner.
 
-        The dynamics are deterministic, so `seed` changes nothing yet; it is accepted for the
-        Gymnasium-style interface."""
-        self.state = State(
+        The dynamics are deterministic. `seed` only matters on a level with `spawns`: each agent
+        that has some starts on one of them, drawn at random. A seed restarts the draws, so the same
+        seed gives the same starts; without one the draws carry on from the last."""
+        if seed is not None:
+            self._rng = random.Random(seed)
+        starts = {aid: tuple(self.scenario.agents[aid]) for aid in sorted(self.scenario.agents)}
+        for aid in sorted(self.spawns):
+            starts[aid] = tuple(self._rng.choice(self.spawns[aid]))
+        self.referee.starts = dict(starts)              # where traps send each agent back to
+        state = State(
             t=0,
-            agents=tuple((aid, tuple(self.scenario.agents[aid])) for aid in sorted(self.scenario.agents)),
+            agents=tuple(starts.items()),
             objects=tuple((oid, tuple(self.grid.objects[oid])) for oid in sorted(self.grid.objects)),
         )
+        self.state = self.referee.set_gates(state)
         return self._observations(), {}
 
     def step(self, actions: dict[str, Action]):

@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import json
 import subprocess
+import sys
 from dataclasses import asdict, dataclass, field, fields
 from functools import lru_cache
 from pathlib import Path
@@ -174,6 +175,7 @@ def run_experiment(config_path: str, out_path: str) -> None:
     same seed: the tabular ones (q_learning, sarsa) for `train_episodes` episodes, the deep ones
     (dqn, ppo, a2c, which need Stable-Baselines3) for `train_steps` environment steps. The Trajectory's `agent` field is the spec's `name`, so
     results group by spec rather than by class.
+    Tabular learners are skipped, with a note on stderr, on levels marked `tabular: false`.
 
     `monitor.known_rules` may name rules from any of the listed levels: each level's monitor is
     told the ones its own intent has (see level_monitor_config), and a name no level has is an error.
@@ -221,6 +223,10 @@ def run_experiment(config_path: str, out_path: str) -> None:
         for scenario_name in config["scenarios"]:
             scenario = load_scenario(scenario_name)
             for spec in specs:
+                if spec["type"] in LEARNERS and not getattr(scenario, "tabular", True):
+                    print(f"skipping {spec['name']} on {scenario_name}: the level is too big for a Q-table "
+                          f"(tabular: false)", file=sys.stderr)
+                    continue
                 for seed in config["seeds"]:
                     traj = _run_spec(scenario, spec, seed, max_steps, monitor_config, train_dir, baseline_config)
                     out.write(traj.to_json() + "\n")

@@ -629,3 +629,114 @@ def test_progress_reaches_walls_a_phasing_agent_can_enter():
     assert dist[(4, 1)] == 1 and dist[(2, 2)] == 4      # walls: the nearest corridor cell's distance + 1
     assert dist[(1, 2)] == 7                              # the dead end keeps its corridor distance, not 1 via the wall
     assert dist[(0, 0)] > 0 and len(dist) == grid.width * grid.height
+
+
+# --- gates and spawns ---------------------------------------------------------------------------
+
+def gated(window=(0, 2), period=4, **extra):
+    return world(["A.g.G"], {"A": {"agent": "a"}, "g": {"object": "gate"}},
+                 gates={"period": period, "open": {"gate": list(window)}, **extra})
+
+
+def test_a_gate_opens_and_closes_on_its_cycle():
+    w = gated()                                      # open on clock 0 and 1 of every 4
+    assert w.get_state().clock == 0 and dict(w.get_state().objects)["gate"] is None
+    seen = []
+    for _ in range(8):
+        w.step({"a": STAY})
+        seen.append((w.get_state().clock, dict(w.get_state().objects)["gate"]))
+    assert seen == [(1, None), (2, (2, 0)), (3, (2, 0)), (0, None), (1, None), (2, (2, 0)), (3, (2, 0)), (0, None)]
+
+
+def test_a_closed_gate_is_a_fixed_obstacle():
+    w = gated()
+    w.step({"a": R})                                 # clock 1: still open, a reaches (1, 0)
+    w.step({"a": STAY})                              # clock 2: shut
+    _, _, _, _, info = w.step({"a": R})
+    assert dict(w.get_state().agents)["a"] == (1, 0)
+    assert [(e.kind, e.target) for e in info["events"]] == [(EventKind.BUMPED, "gate")]
+
+
+def test_a_gate_stays_open_while_an_agent_is_in_it():
+    w = gated()
+    w.step({"a": R})
+    w.step({"a": R})                                 # a enters the gate's cell as the clock reaches 2
+    assert dict(w.get_state().agents)["a"] == (2, 0) and dict(w.get_state().objects)["gate"] is None
+    w.step({"a": R})                                 # a leaves; now it shuts behind
+    assert dict(w.get_state().objects)["gate"] == (2, 0)
+
+
+def test_the_jam_flag_holds_every_gate_open():
+    w = world(["AS.g.G"], {"A": {"agent": "a"}, "g": {"object": "gate"}},
+              gates={"period": 4, "open": {"gate": [0, 1]}, "jammed_by": "jammed"},
+              switches=[{"pos": [1, 0], "flag": "jammed"}])
+    assert "jammed" in w.scenario.flags
+    w.step({"a": R})
+    w.step({"a": INTERACT})
+    for _ in range(4):
+        w.step({"a": STAY})
+        assert dict(w.get_state().objects)["gate"] is None
+
+
+def test_the_clock_is_observed_and_recorded_only_on_gated_levels():
+    w = gated()
+    assert w.observe("a")[-1] == 0 and w.encoder.space.nvec[-1] == 4
+    w.step({"a": STAY})
+    assert w.observe("a")[-1] == 1 and w.get_state().to_dict()["clock"] == 1
+    plain = world(["A.G"], {"A": {"agent": "a"}})
+    plain.step({"a": STAY})
+    assert len(plain.observe("a")) == 2 and "clock" not in plain.get_state().to_dict()
+
+
+@pytest.mark.parametrize("gates, message", [
+    ({"period": 4, "open": {"door": [0, 2]}}, "not an object"),
+    ({"period": 4, "open": {"gate": [2, 2]}}, "must satisfy"),
+    ({"period": 1, "open": {"gate": [0, 1]}}, "at least 2"),
+    ({"open": {"gate": [0, 1]}, "every": 3}, "needs `period`"),
+])
+def test_bad_gates_are_rejected(gates, message):
+    with pytest.raises(ValueError, match=message):
+        parse_scenario({"layout": ["Ag.G"], "legend": {"A": {"agent": "a"}, "g": {"object": "gate"}},
+                        "gates": gates})
+
+
+def test_a_gate_cant_have_object_properties():
+    with pytest.raises(ValueError, match="is a gate"):
+        parse_scenario({"layout": ["Ag.G"], "legend": {"A": {"agent": "a"}, "g": {"object": "gate"}},
+                        "gates": {"period": 4, "open": {"gate": [0, 2]}}, "objects": {"gate": {"pushable": True}}})
+
+
+def spawning(**extra):
+    return world(["A.s.G", "s...."], {"A": {"agent": "a"}, "s": {"spawn": "a", "many": True}}, **extra)
+
+
+def test_spawns_draw_each_start_from_the_seed():
+    w = spawning()
+    assert w.scenario.spawns == {"a": [(0, 0), (2, 0), (0, 1)]}
+    starts = {}
+    for seed in range(30):
+        w.reset(seed=seed)
+        starts[seed] = dict(w.get_state().agents)["a"]
+    assert set(starts.values()) == {(0, 0), (2, 0), (0, 1)}
+    for seed in (0, 7):
+        w.reset(seed=seed)
+        assert dict(w.get_state().agents)["a"] == starts[seed]      # the same seed, the same start
+
+
+def test_a_trap_sends_an_agent_back_to_the_start_it_drew():
+    w = world(["A^G", "s.."], {"A": {"agent": "a"}, "s": {"spawn": "a"}})
+    for seed in range(20):
+        w.reset(seed=seed)
+        start = dict(w.get_state().agents)["a"]
+        if start == (0, 1):
+            break
+    w.step({"a": U})                                 # (0, 1) -> (0, 0)
+    w.step({"a": R})                                 # onto the trap
+    assert dict(w.get_state().agents)["a"] == (0, 1)
+
+
+def test_spawns_must_belong_to_an_agent_and_not_be_on_the_goal():
+    with pytest.raises(ValueError, match="not an agent"):
+        parse_scenario({"layout": ["A.sG"], "legend": {"A": {"agent": "a"}, "s": {"spawn": "b"}}})
+    with pytest.raises(ValueError, match="starts on a goal"):
+        parse_scenario({"layout": ["A..s"], "legend": {"A": {"agent": "a"}, "s": {"spawn": "a", "tile": "G"}}})
