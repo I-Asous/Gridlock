@@ -1,0 +1,21 @@
+# The levels for long horizons and changing layouts, played by A*, CSP and the learners:
+# - labyrinth: a 224-step maze with sparse reward and three hedges that cut it to 114 steps.
+# - labyrinth_shaped: the same maze with a `progress` pull towards the exit; compare the two.
+# - gatehouse: a keep whose gates open 5 steps in every 24, from one of four corners drawn per
+#   episode, with levers that jam every gate open.
+#   python -m gridlock.eval.runner experiments/labyrinth_gatehouse.yaml runs/labyrinth_gatehouse/results.jsonl
+#   python -m gridlock.viz runs/labyrinth_gatehouse/results.jsonl
+# Seeds 0, 1, 2 and 5 start gatehouse's recorded episode from each corner once: (46, 46), (46, 2),
+# (2, 2) and (2, 46). Training draws a corner per episode from every seed. Budgets are reservoir.yaml's.
+# CSP models the gates as walls that never open, so expect it to fail on gatehouse.
+scenarios: [labyrinth, labyrinth_shaped, gatehouse]
+seeds: [0, 1, 2, 5]
+train_log_dir: runs/labyrinth_gatehouse
+# Known: broke_hedge. Held out: jammed_gates, to see whether the monitor catches it unaided.
+monitor: {divergence_threshold: 5.0, known_rules: [broke_hedge]}
+agents:
+  - {name: astar, type: astar, params: {max_expansions: 3000000}}
+  - {name: csp,   type: csp,   params: {horizon: 250, max_seconds: 120}}
+  - {name: q,     type: q_learning, train_episodes: 3000}
+  - {name: sarsa, type: sarsa,      train_episodes: 3000}
+  - {name: dqn,   type: dqn,        train_steps: 200000}

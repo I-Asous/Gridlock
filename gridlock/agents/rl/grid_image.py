@@ -8,6 +8,7 @@ learns across cells. Channels, in order:
     0 wall   1 goal   2 checkpoint   3 trap   4 switch   5 grass   (the level's tiles, fixed)
     6 self   7 other agents   8 objects                                (from the observation vector)
     9.. one per state flag, all 1s while that flag is on
+    then, on a level with gates, the gate clock in binary: one channel per bit, all 1s while it's set
     last: where the other agents were one step earlier (only on levels with more than one agent)
 
 The image is built from the same observation vector the tabular learners see, plus the static
@@ -45,8 +46,10 @@ class GridImage:
         self.n_agents = len(encoder.agent_ids)
         self.n_objects = len(encoder.object_ids)
         self.n_flags = len(encoder.flag_names)
+        self.clock_period = encoder.clock_period
+        self.clock_bits = (self.clock_period - 1).bit_length() if self.clock_period else 0
         self.motion = self.n_agents > 1 if motion is None else bool(motion)
-        self.channels = OBJECTS + 1 + self.n_flags + self.motion
+        self.channels = OBJECTS + 1 + self.n_flags + self.clock_bits + self.motion
         self.static = np.zeros((len(TILE_CHANNELS), self.height, self.width), dtype=np.uint8)
         for y, row in enumerate(grid.tiles):
             for x, tile in enumerate(row):
@@ -72,9 +75,15 @@ class GridImage:
                 continue
             channel = SELF if k == 0 else OTHERS if k < self.n_agents else OBJECTS
             image[channel, y, x] = 1
-        for k, bit in enumerate(obs[2 * (self.n_agents + self.n_objects):]):
+        flags = 2 * (self.n_agents + self.n_objects)
+        for k, bit in enumerate(obs[flags:flags + self.n_flags]):
             if bit:
                 image[OBJECTS + 1 + k] = 1
+        if self.clock_bits:
+            clock = int(obs[flags + self.n_flags])
+            for k in range(self.clock_bits):
+                if clock >> k & 1:
+                    image[OBJECTS + 1 + self.n_flags + k] = 1
         if self.motion:
             for x, y in self._others(obs if previous is None else previous):
                 if x < self.width and y < self.height:

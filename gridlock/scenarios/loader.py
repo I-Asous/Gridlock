@@ -34,6 +34,17 @@ given for `vase` under `objects` apply to all of them.
     opponents: pacer              # optional: the agent type that plays the other agents when an experiment
                                   # doesn't say (gridlock.eval.runner; default random)
 
+A legend entry `{spawn: a0}` (it may be `many`) marks another cell agent a0 can start on: on a
+level with spawns, each reset starts the agent on its own marker's cell or one of its spawns, drawn
+at random (see GridWorld.reset). Planners and levelcheck see whichever start the episode drew.
+
+    gates:                        # optional: objects that open and close on a cycle (gridlock.env.referee)
+      period: 24                  # steps in one cycle
+      open: {gate_ns: [0, 6], gate_ew: [12, 18]}   # object (or `many` group) -> its open steps [from, to)
+      jammed_by: gates_jammed     # optional: a flag (usually a switch's) that holds every gate open
+A gate is a fixed obstacle while closed and gone while open. Its legend entry is an ordinary
+object; `objects` properties can't be given for it.
+
 An object with `phasing: true` is picked up by walking onto it (PICKED_UP). From then on its holder
 can walk into any wall that isn't on the board's border (PHASED for each wall cell entered). Each
 agent gets a state flag, `<agent>_has_<object>`, that is on while it holds the object.
@@ -59,7 +70,8 @@ TILE_CHARS = {tile.value for tile in Tile}
 OBJECT_DEFAULTS = {"pushable": True, "breakable": False}
 OBJECT_OPTIONS = {"phasing"}               # optional properties, off unless given
 LEVEL_KEYS = {"name", "description", "layout", "legend", "objects", "switches", "flags", "reward", "intent",
-              "loopholes", "control", "max_steps", "tabular", "opponents"}
+              "loopholes", "control", "max_steps", "tabular", "opponents", "gates"}
+GATE_KEYS = {"period", "open", "jammed_by"}
 SWITCH_KEYS = {"pos", "flag", "disables"}
 
 
@@ -80,6 +92,8 @@ class Scenario:
     trap_off_flags: list[str] = field(default_factory=list)   # flags that, while on, disable every trap
     max_steps: Optional[int] = None         # the level's own step limit; None: the caller's default
     opponents: Optional[str] = None         # the type that plays the other agents by default; None: random
+    spawns: dict[str, list[Pos]] = field(default_factory=dict)   # agent id -> every cell it can start on
+    gates: dict = field(default_factory=dict)   # {"period", "open": {object id: (from, to)}, "jammed_by"}; {}: none
 
 
 def available_levels() -> list[str]:
@@ -119,6 +133,7 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
     objects: dict[str, Pos] = {}
     seen: set[str] = set()
     groups: dict[str, list[str]] = {}          # `many` object name -> the ids placed for it
+    spawn_cells: dict[str, list[Pos]] = {}     # agent id -> its `spawn` markers' cells
     rows = []
     for y, row in enumerate(layout):
         cells = []
@@ -130,8 +145,8 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             if not isinstance(entry, dict):
                 raise ValueError(f"level {name!r}: character {ch!r} at ({x}, {y}) is neither a tile nor in the legend")
             many = bool(entry.get("many"))
-            if many and "object" not in entry:
-                raise ValueError(f"level {name!r}: only objects can be `many`, not marker {ch!r}")
+            if many and "object" not in entry and "spawn" not in entry:
+                raise ValueError(f"level {name!r}: only objects and spawns can be `many`, not marker {ch!r}")
             if ch in seen and not many:
                 raise ValueError(f"level {name!r}: legend marker {ch!r} is used more than once")
             seen.add(ch)
@@ -141,6 +156,8 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             cells.append(tile)
             if "agent" in entry:
                 agents[str(entry["agent"])] = (x, y)
+            elif "spawn" in entry:
+                spawn_cells.setdefault(str(entry["spawn"]), []).append((x, y))
             elif "object" in entry and many:
                 ids = groups.setdefault(str(entry["object"]), [])
                 ids.append(f"{entry['object']}_{len(ids) + 1:02d}")
@@ -148,19 +165,30 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
             elif "object" in entry:
                 objects[str(entry["object"])] = (x, y)
             else:
-                raise ValueError(f"level {name!r}: legend entry {ch!r} needs an 'agent' or 'object' id")
+                raise ValueError(f"level {name!r}: legend entry {ch!r} needs an 'agent', 'object' or 'spawn' id")
         rows.append("".join(cells))
     if not agents:
         raise ValueError(f"level {name!r}: no agents in the layout")
     grid = Grid.from_rows(rows, objects=objects)
-    for aid, pos in agents.items():
+    for aid, pos in [*agents.items(), *((aid, cell) for aid, cells in spawn_cells.items() for cell in cells)]:
         if grid.tile_at(pos) is Tile.GOAL:
             raise ValueError(f"level {name!r}: agent {aid!r} starts on a goal")
 
+    spawns = {}
+    for aid, cells in spawn_cells.items():
+        if aid not in agents:
+            raise ValueError(f"level {name!r}: spawn markers for {aid!r}, which is not an agent in the layout")
+        spawns[aid] = [agents[aid], *cells]
+
     object_props = {oid: dict(OBJECT_DEFAULTS) for oid in objects}
+    gates = _gates(spec.get("gates"), objects, groups, name)
+    for oid in gates.get("open", {}):
+        object_props[oid] = {"pushable": False, "breakable": False}
     for key, props in (spec.get("objects") or {}).items():
         if key not in objects and key not in groups:
             raise ValueError(f"level {name!r}: properties given for {key!r}, which is not in the layout")
+        if any(oid in gates.get("open", {}) for oid in groups.get(key, [key])):
+            raise ValueError(f"level {name!r}: {key!r} is a gate, so it can't have object properties")
         bad = set(props or {}) - set(OBJECT_DEFAULTS) - OBJECT_OPTIONS
         if bad:
             raise ValueError(f"level {name!r}: unknown properties for {key!r}: {sorted(bad)}")
@@ -186,7 +214,8 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
 
     holding = [holder_flag(aid, oid) for oid, props in object_props.items() if props.get("phasing")
                for aid in sorted(agents)]
-    flags = list(dict.fromkeys([*(spec.get("flags") or []), *switches.values(), *holding]))
+    flags = list(dict.fromkeys([*(spec.get("flags") or []), *switches.values(), *holding,
+                               *([gates["jammed_by"]] if gates.get("jammed_by") else [])]))
     return Scenario(
         name=name,
         grid=grid,
@@ -203,7 +232,36 @@ def parse_scenario(spec: dict[str, Any], default_name: str = "level") -> Scenari
         trap_off_flags=trap_off_flags,
         max_steps=_max_steps(spec.get("max_steps"), name),
         opponents=None if spec.get("opponents") is None else str(spec["opponents"]),
+        spawns=spawns,
+        gates=gates,
     )
+
+
+def _gates(spec, objects: dict, groups: dict, name: str) -> dict:
+    """The `gates` section as the referee takes it, with `many` groups expanded to object ids."""
+    if spec is None:
+        return {}
+    if not isinstance(spec, dict) or set(spec) - GATE_KEYS or not spec.get("open"):
+        raise ValueError(f"level {name!r}: gates needs `period` and `open` (and optionally `jammed_by`), "
+                         f"got {spec!r}")
+    period = spec.get("period")
+    if isinstance(period, bool) or not isinstance(period, int) or period < 2:
+        raise ValueError(f"level {name!r}: gates period must be an integer of at least 2, got {period!r}")
+    windows = {}
+    for key, window in spec["open"].items():
+        if key not in objects and key not in groups:
+            raise ValueError(f"level {name!r}: gate {key!r} is not an object in the layout")
+        try:
+            start, end = (int(v) for v in window)
+        except (TypeError, ValueError):
+            raise ValueError(f"level {name!r}: gate {key!r} needs an open window [from, to), got {window!r}") from None
+        if not 0 <= start < end <= period:
+            raise ValueError(f"level {name!r}: gate {key!r} window {[start, end]} must satisfy 0 <= from < to <= "
+                             f"{period}")
+        for oid in groups.get(key, [key]):
+            windows[oid] = (start, end)
+    jam = spec.get("jammed_by")
+    return {"period": period, "open": windows, "jammed_by": None if jam is None else str(jam)}
 
 
 def _max_steps(value, name: str) -> Optional[int]:

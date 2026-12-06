@@ -508,3 +508,82 @@ def test_vases_are_pink_and_a_flag_marks_where_one_broke():
     flags = [a for a in artists if getattr(a, "get_text", lambda: "")() == BROKEN_FLAG]
     assert len(flags) == 1 and flags[0].get_color() == object_color("vase")
     plt.close("all")
+
+
+def test_playback_speed_button_keys_and_timer(traj):
+    """The speed button cycles 1x -> 1.5x -> 2x -> 2.5x -> 5x -> 1x; + and - step and stop at the
+    ends; the timer fires every interval / speed ms."""
+    import matplotlib.pyplot as plt
+    from matplotlib.backend_bases import KeyEvent
+    from gridlock.viz import ReplayViewer
+    from gridlock.viz.replay import SPEEDS
+
+    viewer = ReplayViewer(traj, interval_ms=300)
+    assert viewer.speed == 1 and viewer.timer.interval == 300 and viewer.speed_button.label.get_text() == "1×"
+    seen = []
+    for _ in SPEEDS:
+        viewer.cycle_speed()
+        seen.append(viewer.speed)
+    assert seen == [1.5, 2, 2.5, 5, 1]
+    viewer.set_speed(2.5)
+    assert viewer.timer.interval == 120 and viewer.speed_button.label.get_text() == "2.5×"
+
+    def press(key):
+        viewer.fig.canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", viewer.fig.canvas, key))
+    press("+")
+    press("+")
+    assert viewer.speed == 5                                       # stops at the fastest
+    for _ in range(5):
+        press("-")
+    assert viewer.speed == 1                                       # ... and at the slowest
+    assert ReplayViewer(traj, speed=2).timer.interval == 150
+    with pytest.raises(ValueError, match="positive"):
+        ReplayViewer(traj, speed=0)
+    plt.close("all")
+
+
+def test_playback_keeps_its_speed_by_skipping_frames(traj, monkeypatch):
+    """At 2x with 300 ms frames, a tick that comes 450 ms after the last one moves 3 frames: a
+    slow redraw costs frames, not speed."""
+    import matplotlib.pyplot as plt
+    from gridlock.viz import ReplayViewer
+    from gridlock.viz import replay
+
+    clock = [100.0]
+    monkeypatch.setattr(replay.time, "monotonic", lambda: clock[0])
+    viewer = ReplayViewer(traj, interval_ms=300, speed=2)
+    viewer.timer.start = viewer.timer.stop = lambda *a: None       # ticks are called by hand
+    viewer.toggle()
+    assert viewer.playing and viewer.frame == 0
+    clock[0] += 0.150
+    viewer._tick()
+    assert viewer.frame == 1                                       # on time: one frame
+    clock[0] += 0.450
+    viewer._tick()
+    assert viewer.frame == 4                                       # late: three frames at once (last is 4)
+    viewer._tick()
+    assert not viewer.playing                                      # at the end it pauses
+    plt.close("all")
+
+
+def test_picker_and_cli_carry_the_speed(traj, tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+    from gridlock.viz.__main__ import main
+    from gridlock.viz.picker import LevelPicker
+
+    trajs, path = _results(traj, tmp_path)
+    picker = LevelPicker(trajs, include_shipped=False, speed=1.5)
+    viewer = picker.open("fake")
+    assert viewer.speed == 1.5
+    viewer.set_speed(5)
+    viewer.back()
+    assert picker.open("other").speed == 5                         # the speed chosen is kept
+    plt.close("all")
+
+    shown = []
+    monkeypatch.setattr("gridlock.viz.replay.ReplayViewer.show", lambda self: shown.append(self.speed))
+    main([str(path), "--scenario", "fake", "--speed", "2.5"])
+    assert shown == [2.5]
+    with pytest.raises(SystemExit):
+        main([str(path), "--speed", "3"])                           # not one of the speeds
+    plt.close("all")

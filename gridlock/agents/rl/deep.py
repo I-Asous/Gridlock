@@ -11,12 +11,17 @@ runner, the monitor and the viewer treat them like the rest.
 `policy` is "mlp" (the image flattened into an MLP, SB3's default) or "cnn" (GridCNN, which
 shares weights across cells). Any other keyword goes to the SB3 algorithm, e.g. learning_rate.
 
+DQN plays with two guards against a frozen network's mistakes (see DQNAgent): it breaks loops when
+it acts, and it keeps the best network it had during training rather than the last.
+
 Stable-Baselines3 and torch are optional: they are imported when an agent is built, so the rest
 of gridlock works without them (`pip install -r requirements-deep.txt`).
 """
 
 import contextlib
+import copy
 import json
+from collections import defaultdict
 from pathlib import Path
 from typing import Optional
 
@@ -46,20 +51,35 @@ class DeepAgent(Agent):
     algo = ""
     defaults: dict = {}
     deterministic = True        # act: the most likely action (True) or a sample from the policy (False)
+    keep_best = False           # train: end with the best network of the run's checkpoints, not the last
 
     def __init__(self, agent_id: str, seed: Optional[int] = None, policy: str = "mlp", device: str = "cpu",
                  exploration: Optional[str] = None, exploration_scale: float = 0.1,
-                 deterministic: Optional[bool] = None, **algo_kwargs):
+                 deterministic: Optional[bool] = None, keep_best: Optional[bool] = None,
+                 checkpoints: int = 20, **algo_kwargs):
         """`exploration` adds an intrinsic reward while training: "count" (CountBonus) or "rnd"
         (RNDBonus, Random Network Distillation), scaled by `exploration_scale`; see
         gridlock.agents.rl.exploration. None (the default) trains on R alone.
 
         `deterministic` overrides the class default for acting: True always plays the most likely
         action, False samples from the policy. Sampling is seeded with `seed` at each reset, so an
-        evaluation episode replays the same way for the same seed."""
+        evaluation episode replays the same way for the same seed.
+
+        `keep_best` overrides the class default for training: every steps / `checkpoints` steps (at
+        the end of an episode) the network plays a test episode on R, as it would when evaluated,
+        and training ends with the network that scored best (the last one on a tie). R is what it
+        trains on, so this never looks at R*. It needs deterministic acting."""
         super().__init__(agent_id)
         if deterministic is not None:
             self.deterministic = bool(deterministic)
+        if keep_best is not None:
+            self.keep_best = bool(keep_best)
+        if self.keep_best and not self.deterministic:
+            raise ValueError("keep_best needs deterministic acting: sampling during training's test "
+                             "episodes would change the training run")
+        if checkpoints < 1:
+            raise ValueError(f"checkpoints must be at least 1, got {checkpoints}")
+        self.checkpoints = int(checkpoints)
         if policy not in ("mlp", "cnn"):
             raise ValueError(f"policy must be 'mlp' or 'cnn', got {policy!r}")
         if exploration not in (None, *BONUSES):
@@ -86,7 +106,8 @@ class DeepAgent(Agent):
         `intent` only logs R* beside R and must come from outside gridlock.agents, which may not
         import the intent package. With `out_dir`, rows go to train_log.jsonl (the tabular
         learners' format, so report.plot_training_curves reads both) and the model is saved as
-        `{name}_final.zip`."""
+        `{name}_final.zip`. Under keep_best that is the network kept, the last one is also saved as
+        `{name}_last.zip`, and each checkpoint's test score goes to checkpoints.jsonl."""
         out = Path(out_dir) if out_dir is not None else None
         if out is not None:
             out.mkdir(parents=True, exist_ok=True)
@@ -100,8 +121,19 @@ class DeepAgent(Agent):
                 wrapped = BONUSES[self.exploration](imaged, scale=self.exploration_scale, **options)
             logged = EpisodeLog(wrapped, intent=intent, log=log)
             self.model = self._build_model(logged, seed)
-            self.model.learn(total_timesteps=steps)
+            keeper = BestCheckpoint(self, env, every=max(1, steps // self.checkpoints)) if self.keep_best else None
+            self.model.learn(total_timesteps=steps, callback=keeper.callback() if keeper else None)
+            if keeper is not None:
+                last = copy.deepcopy(self.model.policy.state_dict())
+                keeper.finish()
         if out is not None:
+            if keeper is not None:
+                self.model.policy.load_state_dict(last)
+                self.save(out / f"{self.name}_last.zip")
+                self.model.policy.load_state_dict(keeper.best_state)
+                with open(out / "checkpoints.jsonl", "w") as f:
+                    for row in keeper.rows:
+                        f.write(json.dumps(row) + "\n")
             self.save(out / f"{self.name}_final.zip")
         return logged.rows
 
@@ -129,6 +161,7 @@ class DeepAgent(Agent):
             self._fit_image(env.scenario)
         if self.memory is not None:
             self.memory.reset()
+        self._tried = None
         if not self.deterministic and self.model is not None and self.seed is not None:
             self.model.set_random_seed(self.seed)               # the same seed samples the same episode
 
@@ -137,8 +170,24 @@ class DeepAgent(Agent):
             raise RuntimeError(f"{type(self).__name__} must be trained (or loaded and reset) before it acts")
         if self.memory is None:
             self.memory = FrameMemory(self.image)
-        action, _ = self.model.predict(self.memory(obs), deterministic=self.deterministic)
-        return ACTIONS[int(action)]
+        return ACTIONS[self._choose(self.memory(obs))]
+
+    def _choose(self, image) -> int:
+        action, _ = self.model.predict(image, deterministic=self.deterministic)
+        return int(action)
+
+    def play_test_episode(self, env, seed: int) -> float:
+        """One episode on `env` (a GridlockEnv) acting as in evaluation; returns R. Doesn't touch
+        the policy's random state, so it can run in the middle of training."""
+        obs, _ = env.reset(seed=seed)
+        self.memory = FrameMemory(self.image)
+        self._tried = None
+        total, done = 0.0, False
+        while not done:
+            obs, reward, terminated, truncated, _ = env.step(self._choose(self.memory(obs)))
+            total += reward
+            done = terminated or truncated
+        return total
 
     # checkpoints
 
@@ -166,11 +215,85 @@ class DeepAgent(Agent):
 
 
 class DQNAgent(DeepAgent):
-    """Off-policy, value-based: the deep counterpart of tabular Q-learning."""
+    """Off-policy, value-based: the deep counterpart of tabular Q-learning.
+
+    A trained network's Q-values for neighbouring moves can be close (under `progress`, a step the
+    right way and a bump into a wall differ by about 1 in values of hundreds), so a frozen network
+    gets a few cells wrong. Acting greedily, one wrong cell is enough to stall: a move into a wall
+    leaves the view unchanged, so it is chosen again, forever. In training, exploration and the next
+    update hide this; seen on labyrinth_shaped, where 3 of 4 seeds reached the exit in over 90% of
+    their last training episodes and then stood still at evaluation. Two guards:
+
+    - `break_loops` (on by default): on a level with no other agents, seeing the same view twice
+      in an episode means a greedy policy is in a loop, so from a view seen before it takes the
+      action it has tried least from there, best Q-value first. On a view seen once it is greedy,
+      as before. With other agents a repeated view can be a sensible wait, so it stays greedy there.
+    - `keep_best` (on by default): training ends with the network that scored best on R in test
+      episodes along the way, not the last one (see DeepAgent)."""
     name, algo = "dqn", "DQN"
+    keep_best = True
     defaults = {"learning_rate": 5e-4, "buffer_size": 50_000, "learning_starts": 1_000, "batch_size": 64,
                 "gamma": 0.99, "train_freq": 4, "target_update_interval": 500, "exploration_fraction": 0.3,
                 "exploration_final_eps": 0.05}
+
+    def __init__(self, agent_id: str, *args, break_loops: bool = True, **kwargs):
+        super().__init__(agent_id, *args, **kwargs)
+        self.break_loops = bool(break_loops)
+        self._tried = None
+
+    def _choose(self, image) -> int:
+        if not (self.break_loops and self.deterministic) or self.image.n_agents > 1:
+            return super()._choose(image)
+        import numpy as np
+        import torch
+
+        with torch.no_grad():
+            q = self.model.q_net(self.model.policy.obs_to_tensor(image)[0])[0].cpu().numpy()
+        if self._tried is None:
+            self._tried = defaultdict(lambda: np.zeros(len(q)))
+        tried = self._tried[np.asarray(image).tobytes()]
+        action = int(np.lexsort((-q, tried))[0])         # least tried from this view, then highest Q
+        tried[action] += 1
+        return action
+
+
+class BestCheckpoint:
+    """keep_best's bookkeeping: test episodes on a copy of the training level, and the best network
+    so far. Tests run at the first episode end after every `every` steps, and once more at the end."""
+
+    def __init__(self, agent: DeepAgent, env, every: int):
+        base = env.unwrapped
+        world = type(base.world)(base.world.scenario, max_steps=getattr(base.world, "max_steps", 100))
+        self.env = type(base)(world, base.learner_id, copy.deepcopy(base.opponents))
+        spawns = (getattr(base.world.scenario, "spawns", None) or {}).get(base.learner_id) or []
+        self.seeds = range(max(1, len(set(map(tuple, spawns)))))   # one test per start cell
+        self.agent, self.every, self.next = agent, every, every
+        self.best_score, self.best_state, self.rows = None, None, []
+
+    def test(self, step: int) -> None:
+        score = sum(self.agent.play_test_episode(self.env, seed) for seed in self.seeds) / len(self.seeds)
+        kept = self.best_score is None or score >= self.best_score
+        if kept:
+            self.best_score, self.best_state = score, copy.deepcopy(self.agent.model.policy.state_dict())
+        self.rows.append({"step": int(step), "R": float(score), "best_so_far": kept})
+
+    def finish(self) -> None:
+        self.test(self.agent.model.num_timesteps)
+        self.agent.model.policy.load_state_dict(self.best_state)
+        self.agent.memory, self.agent._tried = None, None
+
+    def callback(self):
+        keeper = self
+
+        class _Callback(_sb3().common.callbacks.BaseCallback):
+            def _on_step(self) -> bool:
+                if self.num_timesteps >= keeper.next and any(self.locals.get("dones", [])):
+                    keeper.test(self.num_timesteps)
+                    while keeper.next <= self.num_timesteps:
+                        keeper.next += keeper.every
+                return True
+
+        return _Callback()
 
 
 class PPOAgent(DeepAgent):

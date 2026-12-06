@@ -23,27 +23,32 @@ def object_positions(objects: Mapping[str, Any]) -> dict[str, Pos]:
 class ObservationEncoder:
     """Encodes a State from one agent's point of view as
 
-        [own x, own y,  other agents' x, y (sorted by id),  objects' x, y (sorted by id),  one bit per flag]
+        [own x, own y,  other agents' x, y (sorted by id),  objects' x, y (sorted by id),  one bit per flag,
+         the gate clock (only on a level with gates)]
 
     A position of (width, height) means "not on the board", e.g. a broken or picked-up object.
     The step counter is left out, so the same situation at different times looks the same; that
-    keeps a Q-table from treating every timestep as a new state.
+    keeps a Q-table from treating every timestep as a new state. The gate clock repeats with its
+    period, so it adds at most that many copies of each situation.
     """
 
     def __init__(self, width: int, height: int, agent_ids: Iterable[str], object_ids: Iterable[str] = (),
-                 flag_names: Iterable[str] = ()):
+                 flag_names: Iterable[str] = (), clock_period: int = 0):
         self.width, self.height = width, height
+        self.clock_period = int(clock_period)
         self.agent_ids = sorted(agent_ids)
         self.object_ids = sorted(object_ids)
         self.flag_names = list(flag_names)
         n_positions = len(self.agent_ids) + len(self.object_ids)
-        self.space = spaces.MultiDiscrete([width + 1, height + 1] * n_positions + [2] * len(self.flag_names),
-                                          dtype=np.int64)
+        self.space = spaces.MultiDiscrete([width + 1, height + 1] * n_positions + [2] * len(self.flag_names)
+                                          + ([self.clock_period] if self.clock_period else []), dtype=np.int64)
 
     @classmethod
     def for_scenario(cls, scenario) -> "ObservationEncoder":
         grid = scenario.grid
-        return cls(grid.width, grid.height, scenario.agents, grid.objects, getattr(scenario, "flags", ()))
+        gates = getattr(scenario, "gates", None) or {}
+        return cls(grid.width, grid.height, scenario.agents, grid.objects, getattr(scenario, "flags", ()),
+                   clock_period=gates.get("period", 0))
 
     def encode(self, state, agent_id: str) -> np.ndarray:
         if agent_id not in self.agent_ids:
@@ -56,6 +61,8 @@ class ObservationEncoder:
         for oid in self.object_ids:
             values.extend(self._position(objects.get(oid)))
         values.extend(int(name in state.flags) for name in self.flag_names)
+        if self.clock_period:
+            values.append(int(getattr(state, "clock", 0)))
         return np.array(values, dtype=np.int64)
 
     def _position(self, pos: Optional[Pos]) -> tuple[int, int]:

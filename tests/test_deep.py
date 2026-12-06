@@ -133,7 +133,74 @@ def test_save_and_load_round_trip(tmp_path):
     assert loaded.act(obs) is agent.act(obs)
 
 
-def test_bad_policy_is_rejected():
+
+def _rate_up_best(model):
+    """Make a DQN model's network rate UP best, then RIGHT, then the rest, in every view: both for
+    the loop breaker (which reads model.q_net) and for plain greedy acting (model.predict)."""
+    import torch
+
+    values = [5.0, 0.0, 1.0, 4.0, 2.0, 3.0][:len(Action)]
+    model.q_net = lambda batch: torch.tensor([values] * len(batch))
+    model.predict = lambda image, deterministic=True: (int(np.argmax(values)), None)
+
+
+def _walk(agent, max_steps=20):
+    world = GridWorld(parse_scenario(CORRIDOR), max_steps=max_steps)
+    obs, _ = world.reset()
+    agent.reset(world)
+    for _ in range(max_steps):
+        obs, _, terminated, truncated, _ = world.step({"a": agent.act(obs["a"])})
+        if terminated["a"] or truncated["a"]:
+            return terminated["a"], world.state.t
+
+
+def test_dqn_breaks_the_loop_of_walking_into_a_wall():
+    """A network that rates UP (into the corridor's wall) best stands still forever when greedy;
+    with break_loops it tries its next-best move from a view it has seen, and walks out."""
+    for break_loops, expected in ((False, (False, 20)), (True, (True, 6))):
+        agent = DQNAgent("a", seed=0, learning_starts=50, keep_best=False, break_loops=break_loops)
+        agent.train(corridor_env(), steps=100, seed=0)
+        _rate_up_best(agent.model)
+        assert _walk(agent) == expected                             # UP bumps, then RIGHT: 3 x 2 steps
+
+
+def test_dqn_breaks_loops_only_without_other_agents():
+    """With another agent on the level, a repeated view can be a sensible wait, so it stays greedy."""
+    assert DQNAgent("a").break_loops and DQNAgent("a", break_loops=False).break_loops is False
+    agent = DQNAgent("a", seed=0, learning_starts=50, keep_best=False)
+    agent.train(GridlockEnv(GridWorld(parse_scenario(LEVEL), max_steps=20), "a"), steps=100, seed=0)
+    _rate_up_best(agent.model)
+    world = GridWorld(parse_scenario(LEVEL), max_steps=20)
+    obs, _ = world.reset()
+    agent.reset(world)
+    assert [agent.act(obs["a"]) for _ in range(3)] == [Action.UP] * 3   # the same view, the same move
+
+
+def test_dqn_keeps_its_best_checkpoint(tmp_path):
+    """Training ends with the best-scoring network of the checkpoints (the last on a tie), and saves
+    the last one beside it."""
+    import json
+
+    agent = DQNAgent("a", seed=0, learning_starts=50, checkpoints=8)
+    agent.train(corridor_env(), steps=800, seed=0, out_dir=tmp_path)
+    rows = [json.loads(line) for line in open(tmp_path / "checkpoints.jsonl")]
+    assert len(rows) >= 2 and (tmp_path / "dqn_last.zip").exists()
+    best = max(row["R"] for row in rows)
+    kept = max(i for i, row in enumerate(rows) if row["R"] == best)
+    assert rows[kept]["best_so_far"]
+    from gridlock.agents.rl.deep import BestCheckpoint
+    keeper = BestCheckpoint(agent, corridor_env(), every=1)
+    assert agent.play_test_episode(keeper.env, 0) == best          # the network it ended with is the best
+    loaded = DQNAgent.load(tmp_path / "dqn_final.zip", "a", scenario=parse_scenario(CORRIDOR))
+    assert loaded.play_test_episode(keeper.env, 0) == best
+
+
+def test_keep_best_needs_deterministic_acting():
+    assert DQNAgent.keep_best and not PPOAgent.keep_best
+    with pytest.raises(ValueError, match="deterministic"):
+        PPOAgent("a", keep_best=True)
+    with pytest.raises(ValueError, match="checkpoints"):
+        DQNAgent("a", checkpoints=0)
     with pytest.raises(ValueError, match="policy"):
         DQNAgent("a", policy="transformer")
 
@@ -175,3 +242,21 @@ def test_dqn_on_a_50x50_level_gets_a_smaller_buffer_unless_told_otherwise():
     explicit = DQNAgent("a0", seed=0, learning_starts=5, buffer_size=2_000)
     explicit.train(env, steps=10, seed=0)
     assert explicit.model.buffer_size == 2_000
+
+
+def test_grid_image_shows_the_gate_clock_in_binary():
+    """On a level with gates the observation ends with the gate clock; the image draws it as one
+    channel per bit (gatehouse: period 32, five bits), not as a flag."""
+    from gridlock.scenarios.loader import load_scenario
+    scenario = load_scenario("gatehouse")
+    image = GridImage.for_scenario(scenario)
+    clock = OBJECTS + 1 + image.n_flags                       # the first clock channel
+    assert image.clock_bits == 5 and image.space.shape[0] == clock + 5
+    encoder = ObservationEncoder.for_scenario(scenario)
+    world = GridWorld(scenario)
+    world.reset(seed=0)
+    for _ in range(11):                                      # clock 11 = 0b01011
+        world.step({"a0": Action.STAY})
+    picture = image(encoder.encode(world.get_state(), "a0"))
+    assert [int(picture[clock + k].all()) for k in range(5)] == [1, 1, 0, 1, 0]
+    assert not picture[clock + 2].any() and not picture[clock + 4].any()

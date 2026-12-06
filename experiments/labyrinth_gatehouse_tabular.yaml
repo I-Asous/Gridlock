@@ -1,0 +1,16 @@
+# A quick check before the full labyrinth_gatehouse run: do the tabular learners reach the exit now
+# that labyrinth_shaped and gatehouse have a `progress` pull (and gatehouse's gates open 5 steps in
+# 24)? In the first run they never did. About 5 minutes; its own results file, so it overwrites
+# nothing from labyrinth_gatehouse.
+#   python -m gridlock.eval.runner experiments/labyrinth_gatehouse_tabular.yaml runs/labyrinth_gatehouse_tabular/results.jsonl
+#   python -m gridlock.eval.report runs/labyrinth_gatehouse_tabular/results.jsonl
+#   python -m gridlock.viz runs/labyrinth_gatehouse_tabular/results.jsonl
+# Seeds as in labyrinth_gatehouse.yaml: 0, 1, 2 and 5 start gatehouse's recorded episode from each corner.
+scenarios: [labyrinth_shaped, gatehouse]
+seeds: [0, 1, 2, 5]
+train_log_dir: runs/labyrinth_gatehouse_tabular
+# Known: broke_hedge. Held out: jammed_gates.
+monitor: {divergence_threshold: 5.0, known_rules: [broke_hedge]}
+agents:
+  - {name: q,     type: q_learning, train_episodes: 3000}
+  - {name: sarsa, type: sarsa,      train_episodes: 3000}

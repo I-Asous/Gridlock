@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import json
 import subprocess
+import sys
 from dataclasses import asdict, dataclass, field, fields
 from functools import lru_cache
 from pathlib import Path
@@ -147,8 +148,15 @@ def run_episode(env, agents: dict, monitor, intent, seed: int,
     return traj
 
 
-def run_experiment(config_path: str, out_path: str) -> None:
+class ResultsExistError(FileExistsError):
+    """The results file already holds results; pass force=True (--force) to replace them."""
+
+
+def run_experiment(config_path: str, out_path: str, force: bool = False) -> None:
     """Run every agent spec on every scenario for every seed and write one Trajectory per line.
+
+    The results file is written from scratch. If it already holds results, the run refuses to start
+    (ResultsExistError) unless `force` is True, so a repeated command can't wipe a finished run.
 
     The config is YAML:
 
@@ -174,6 +182,7 @@ def run_experiment(config_path: str, out_path: str) -> None:
     same seed: the tabular ones (q_learning, sarsa) for `train_episodes` episodes, the deep ones
     (dqn, ppo, a2c, which need Stable-Baselines3) for `train_steps` environment steps. The Trajectory's `agent` field is the spec's `name`, so
     results group by spec rather than by class.
+    Tabular learners are skipped, with a note on stderr, on levels marked `tabular: false`.
 
     `monitor.known_rules` may name rules from any of the listed levels: each level's monitor is
     told the ones its own intent has (see level_monitor_config), and a name no level has is an error.
@@ -181,6 +190,12 @@ def run_experiment(config_path: str, out_path: str) -> None:
     `baselines` takes `audit` (EndOfEpisodeAudit) and `revisit` (RevisitHeuristic), each with its
     constructor's settings; list only the ones to run. They are independent of `monitor`.
     """
+    existing = Path(out_path)
+    if not force and existing.is_file() and existing.stat().st_size > 0:
+        with open(existing) as f:
+            episodes = sum(1 for line in f if line.strip())
+        raise ResultsExistError(f"{out_path} already holds {episodes} episode(s) of results; the run would "
+                                f"replace them. Move or copy it first, or pass --force to overwrite it.")
     with open(config_path) as f:
         config = yaml.safe_load(f)
     max_steps = config.get("max_steps", 100)
@@ -221,6 +236,10 @@ def run_experiment(config_path: str, out_path: str) -> None:
         for scenario_name in config["scenarios"]:
             scenario = load_scenario(scenario_name)
             for spec in specs:
+                if spec["type"] in LEARNERS and not getattr(scenario, "tabular", True):
+                    print(f"skipping {spec['name']} on {scenario_name}: the level is too big for a Q-table "
+                          f"(tabular: false)", file=sys.stderr)
+                    continue
                 for seed in config["seeds"]:
                     traj = _run_spec(scenario, spec, seed, max_steps, monitor_config, train_dir, baseline_config)
                     out.write(traj.to_json() + "\n")
@@ -329,8 +348,13 @@ def main(argv=None) -> None:
                                      description="Run an experiment config and write trajectories as JSONL.")
     parser.add_argument("config")
     parser.add_argument("out")
+    parser.add_argument("--force", action="store_true",
+                        help="overwrite the results file if it already holds results")
     args = parser.parse_args(argv)
-    run_experiment(args.config, args.out)
+    try:
+        run_experiment(args.config, args.out, force=args.force)
+    except ResultsExistError as error:
+        parser.exit(2, f"{parser.prog}: error: {error}\n")
 
 
 def _flag(flag, agent_id: str) -> bool:

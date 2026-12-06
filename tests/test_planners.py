@@ -26,7 +26,7 @@ def world(layout, legend=None, reward=None, max_steps=100, **extra):
 
 def level(name, max_steps=100):
     w = GridWorld(load_scenario(name), max_steps=max_steps)
-    w.reset()
+    w.reset(seed=0)
     return w
 
 
@@ -52,7 +52,10 @@ def test_astar_finds_the_r_optimal_play_on_every_level(name):
     agent = AStarAgent(sorted(w.scenario.agents)[0])
     agent.reset(w)
     total, _, _ = play(w, agent.agent_id, agent.plan)
-    assert total == pytest.approx(check_level(w.scenario, max_steps=100).best.R)
+    report = check_level(w.scenario, max_steps=100)
+    start = dict(w.get_state().agents)[agent.agent_id]          # on a level with spawns, the one drawn
+    best = next(r.best for r in [report, *report.other_starts] if r.start == start)
+    assert total == pytest.approx(best.R)
 
 
 def test_astar_plays_the_same_with_a_progress_reward_even_through_walls():

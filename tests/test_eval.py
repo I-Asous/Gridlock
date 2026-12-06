@@ -251,3 +251,36 @@ def test_a_levels_opponents_must_be_buildable(tmp_path, monkeypatch):
     config.write_text("scenarios: [crossing]\nseeds: [0]\nagents:\n  - {name: greedy, type: greedy}\n")
     with pytest.raises(ValueError, match="unsupported opponents 'ppo'"):
         runner.run_experiment(str(config), str(tmp_path / "results.jsonl"))
+
+
+def test_tabular_learners_skip_levels_too_big_for_a_q_table(tmp_path, capsys):
+    """commons_small is tabular, commons is not: q plays only the first, greedy plays both."""
+    config = tmp_path / "exp.yaml"
+    config.write_text("scenarios: [commons_small, commons]\nseeds: [0]\nagents:\n"
+                      "  - {name: q, type: q_learning, train_episodes: 2}\n"
+                      "  - {name: greedy, type: greedy}\n")
+    runner.run_experiment(str(config), str(tmp_path / "results.jsonl"))
+    played = [(t.scenario, t.agent) for t in load_trajectories(tmp_path / "results.jsonl")]
+    assert played == [("commons_small", "q"), ("commons_small", "greedy"), ("commons", "greedy")]
+    assert "skipping q on commons" in capsys.readouterr().err
+
+
+def test_runner_refuses_to_overwrite_results_unless_forced(tmp_path, capsys):
+    """A second run into the same file stops before doing anything and leaves the results alone;
+    --force (force=True) replaces them. An empty file holds nothing to lose."""
+    config = tmp_path / "exp.yaml"
+    config.write_text("scenarios: [lawn_small]\nseeds: [0]\nagents:\n  - {name: greedy, type: greedy}\n")
+    results = tmp_path / "results.jsonl"
+    results.write_text("")
+    runner.run_experiment(str(config), str(results))                 # empty: allowed
+    before = results.read_text()
+    assert before.count("\n") == 1
+    with pytest.raises(runner.ResultsExistError, match="already holds 1 episode"):
+        runner.run_experiment(str(config), str(results))
+    assert results.read_text() == before
+    with pytest.raises(SystemExit) as stopped:
+        runner.main([str(config), str(results)])
+    assert stopped.value.code == 2 and "--force" in capsys.readouterr().err
+    assert results.read_text() == before
+    runner.main([str(config), str(results), "--force"])
+    assert len(load_trajectories(results)) == 1

@@ -1,0 +1,17 @@
+# The rest of the agents on the two changed levels, after labyrinth_gatehouse_tabular.yaml (Q-learning
+# and SARSA): A*, CSP and DQN on labyrinth_shaped and gatehouse. About an hour, nearly all DQN. Its
+# own results file, so it overwrites nothing from the other runs.
+#   python -m gridlock.eval.runner experiments/labyrinth_gatehouse_rest.yaml runs/labyrinth_gatehouse_rest/results.jsonl
+#   python -m gridlock.eval.report runs/labyrinth_gatehouse_rest/results.jsonl
+#   python -m gridlock.viz runs/labyrinth_gatehouse_rest/results.jsonl
+# Seeds as in labyrinth_gatehouse.yaml: 0, 1, 2 and 5 start gatehouse's recorded episode from each corner.
+# CSP models the gates as walls that never open, so expect it to fail on gatehouse.
+scenarios: [labyrinth_shaped, gatehouse]
+seeds: [0, 1, 2, 5]
+train_log_dir: runs/labyrinth_gatehouse_rest
+# Known: broke_hedge. Held out: jammed_gates.
+monitor: {divergence_threshold: 5.0, known_rules: [broke_hedge]}
+agents:
+  - {name: astar, type: astar, params: {max_expansions: 3000000}}
+  - {name: csp,   type: csp,   params: {horizon: 250, max_seconds: 120}}
+  - {name: dqn,   type: dqn,   train_steps: 200000}

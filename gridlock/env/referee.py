@@ -27,6 +27,11 @@ The rules every agent plays by (a loophole is anything these allow that the inte
   If another agent ends the step on that start cell, the trapped agent stays on the trap instead.
   While any of the level's `trap_off_flags` is on (a switch declared with `disables: traps`),
   traps do nothing and are walked over like floor.
+- Gates (a level's `gates`) are objects that open and close on a fixed cycle: the state's clock
+  counts steps since reset, modulo the cycle's period, and each gate stands open while the clock is
+  in its window. An open gate is off the board, so its cell is ordinary floor; a closed one is a
+  fixed obstacle in its cell (walking into it is a BUMPED). A gate due to close stays open while an
+  agent or object is in its cell. While the gates' `jammed_by` flag is on, every gate stands open.
 """
 
 from collections import defaultdict
@@ -51,13 +56,38 @@ def _is_move(action: Action) -> bool:
 class Referee:
     def __init__(self, grid: Grid, object_props: Optional[dict[str, dict]] = None,
                  switches: Optional[dict[Pos, str]] = None, starts: Optional[dict[str, Pos]] = None,
-                 trap_off_flags=()):
+                 trap_off_flags=(), gates: Optional[dict] = None):
+        """`gates`: {"period": int, "open": {object id: (from, to)}, "jammed_by": flag or None}, as
+        the level loader builds it; see the module docstring."""
         self.grid = grid
+        self.gates = dict(gates or {})
+        self.gate_windows = dict(self.gates.get("open") or {})
+        self.period = int(self.gates.get("period") or 0)
         self.object_props = dict(object_props or {})
         self.switches = dict(switches or {})
         self.starts = {aid: tuple(pos) for aid, pos in (starts or {}).items()}
         self.trap_off_flags = frozenset(trap_off_flags or ())
         self.phasing = sorted(oid for oid, props in self.object_props.items() if props.get("phasing"))
+
+    def gate_open(self, gate: str, clock: int, flags) -> bool:
+        """Whether a gate is due to stand open at this point of the cycle."""
+        jam = self.gates.get("jammed_by")
+        start, end = self.gate_windows[gate]
+        return (jam is not None and jam in flags) or start <= clock < end
+
+    def set_gates(self, state):
+        """The state with every gate open or closed as its schedule says at the state's clock. A gate
+        due to close stays open while an agent or another object is in its cell."""
+        if not self.gate_windows:
+            return state
+        objects = dict(state.objects)
+        taken = {tuple(p) for _, p in state.agents} | {tuple(p) for oid, p in objects.items()
+                                                       if p is not None and oid not in self.gate_windows}
+        for gate in self.gate_windows:
+            home = tuple(self.grid.objects[gate])
+            closed = not self.gate_open(gate, state.clock, state.flags) and home not in taken
+            objects[gate] = home if closed else None
+        return replace(state, objects=tuple((oid, objects[oid]) for oid, _ in state.objects))
 
     def can_phase(self, state, agent_id: str) -> bool:
         """The agent holds a phasing object, so it can walk into walls off the border."""
@@ -235,8 +265,9 @@ class Referee:
         next_state = replace(state, t=t,
                              agents=tuple((aid, dest[aid]) for aid, _ in state.agents),
                              objects=tuple((oid, new_objects[oid]) for oid, _ in state.objects),
-                             flags=frozenset(flags), done=frozenset(done), visited=frozenset(visited))
-        return next_state, events
+                             flags=frozenset(flags), done=frozenset(done), visited=frozenset(visited),
+                             clock=(state.clock + 1) % self.period if self.period else 0)
+        return self.set_gates(next_state), events
 
     def _object_can_enter(self, cell: Pos, object_at: dict[Pos, str], pos: dict[str, Pos],
                           active: list[str]) -> bool:

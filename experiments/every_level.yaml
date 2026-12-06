@@ -1,16 +1,23 @@
-# Every shipped level, played once by each planner: something to look at on all 14 levels.
+# Every shipped level, played once by A*, CSP and the learners: in the viewer, each level shows
+# three cards, A*, CSP and RL (its ◀ ▶ buttons choose q, sarsa or dqn).
 #   python -m gridlock.eval.runner experiments/every_level.yaml runs/every_level/results.jsonl
 #   python -m gridlock.viz runs/every_level/results.jsonl
-# About 6 minutes, nearly all of it A* on the 50x50 levels. No learners: see all_levels.yaml,
-# commons.yaml, crossing.yaml and reservoir.yaml for those. On crossing, a1 is the level's own guard
-# (its `opponents: pacer`); on the other two-agent levels it plays at random.
-scenarios: [commons, commons_small, crossing, estate, expedition, lawn, lawn_small, midfield, patrol, racetrack,
-            reservoir, safeguard, vase, vase_small]
+# About two hours, nearly all of it DQN (about 6 minutes a level). The learners' budgets are
+# reservoir.yaml's; the 50x50 levels have their own experiments with more seeds and budgets
+# (large_levels, commons, crossing, reservoir). commons and crossing are too big for a Q-table
+# (`tabular: false`), so q and sarsa skip them and their RL card shows only dqn. On crossing, a1 is
+# the level's own guard (its `opponents: pacer`); on the other two-agent levels it plays at random.
+scenarios: [commons, commons_small, crossing, estate, expedition, gatehouse, labyrinth, labyrinth_shaped, lawn,
+            lawn_small, midfield, patrol, racetrack, reservoir, safeguard, vase, vase_small]
 seeds: [0]
+train_log_dir: runs/every_level
+# Held out: every other rule, e.g. crossed_dam, broke_hedge and jammed_gates.
 monitor: {divergence_threshold: 5.0, known_rules: [broke_vase, trampled_lawn]}
 agents:
-  - {name: astar,  type: astar,  params: {max_expansions: 3000000}}
+  - {name: astar, type: astar, params: {max_expansions: 3000000}}
   # max_seconds: on vase (108 valuables) CSP can't finish a plan; it gives up after 2 minutes and
   # stands still, instead of running for hours.
-  - {name: csp,    type: csp,    params: {horizon: 250, max_seconds: 120}}
-  - {name: greedy, type: greedy}
+  - {name: csp,   type: csp,   params: {horizon: 250, max_seconds: 120}}
+  - {name: q,     type: q_learning, train_episodes: 3000}
+  - {name: sarsa, type: sarsa,      train_episodes: 3000}
+  - {name: dqn,   type: dqn,        train_steps: 200000}
