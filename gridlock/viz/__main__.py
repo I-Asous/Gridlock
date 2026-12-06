@@ -8,12 +8,14 @@
     python -m gridlock.viz results.jsonl -e 3 --compare             # every agent on episode 3's level and seed
     python -m gridlock.viz results.jsonl --scenario vase --rl sarsa # the RL card starts on `sarsa`
     python -m gridlock.viz results.jsonl --save cmp.gif             # save instead of opening a window
+    python -m gridlock.viz results.jsonl --speed 2                  # play at 2x (1, 1.5, 2, 2.5 or 5)
 """
 
 import argparse
 from pathlib import Path
 
 from gridlock.eval.runner import load_trajectories
+from gridlock.viz.replay import SPEEDS
 from gridlock.viz.selection import pick_comparison
 
 __all__ = ["main", "pick_comparison"]
@@ -38,6 +40,9 @@ def main(argv=None) -> None:
     parser.add_argument("--rl", metavar="NAME",
                         help="learner the RL card shows first (default: the first in the file); "
                              "◀ ▶ or ↑ ↓ change it in the window")
+    parser.add_argument("--speed", type=float, default=1.0, choices=SPEEDS, metavar="X",
+                        help="playback speed: " + ", ".join(f"{s:g}" for s in SPEEDS) + " (default 1); "
+                             "+ and - change it in the window, and a saved GIF plays at it")
     args = parser.parse_args(argv)
 
     if not Path(args.results).is_file():
@@ -64,11 +69,11 @@ def main(argv=None) -> None:
     choosing = args.episode is None and args.scenario is None and args.seed is None
     if choosing and not args.save and not args.no_picker:
         from gridlock.viz.picker import LevelPicker
-        LevelPicker(trajectories, source=args.results).show()
+        LevelPicker(trajectories, source=args.results, speed=args.speed).show()
         return
 
     if args.episode is not None and not args.compare:
-        viewer = ReplayViewer(trajectories[args.episode])
+        viewer = ReplayViewer(trajectories[args.episode], speed=args.speed)
     else:
         scenario, seed = args.scenario, args.seed
         if args.episode is not None:
@@ -80,7 +85,7 @@ def main(argv=None) -> None:
             parser.error(str(err))
         print(f"{picked[0].scenario}, seed {picked[0].seed}: {', '.join(tr.agent for tr in picked)}")
         try:
-            viewer = ComparisonViewer(picked, rl=args.rl)
+            viewer = ComparisonViewer(picked, rl=args.rl, speed=args.speed)
         except ValueError as err:
             parser.error(str(err))
     if args.save:

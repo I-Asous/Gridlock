@@ -1,5 +1,6 @@
-"""Step through a recorded episode: slider, play/pause, arrow keys, and GIF/PNG export."""
+"""Step through a recorded episode: slider, play/pause, playback speed, arrow keys, and GIF/PNG export."""
 
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -13,18 +14,33 @@ from gridlock.viz.panels import Dashboard
 from gridlock.viz.selection import comparison_slots
 from gridlock.viz.theme import ACCENT, ACCENT_DARK, GRIDLINE, INK, MUTED, Layout, themed
 
+SPEEDS = (1.0, 1.5, 2.0, 2.5, 5.0)      # playback speeds the speed button and + / - step through
+MIN_INTERVAL_MS = 40                    # the timer never fires faster than this; see _tick
+
+
+def speed_label(speed: float) -> str:
+    return f"{speed:g}×"
+
 
 class ReplayViewer:
-    """Interactive viewer for one Trajectory. Keys: ←/→ step, space play/pause, home/end jump.
+    """Interactive viewer for one Trajectory. Keys: ←/→ step, space play/pause, home/end jump,
+    + / - faster or slower. The speed button cycles through SPEEDS; `speed` sets the starting one
+    (1 is a frame every `interval_ms`).
 
     With `on_back`, the control bar gets a "← levels" button (also esc) that calls it and closes
     this window; the level picker uses it to come back."""
 
-    def __init__(self, traj, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None):
-        self._setup(lambda fig: Dashboard(traj, fig), (14, 8), interval_ms, on_back)
+    def __init__(self, traj, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None,
+                 speed: float = 1.0):
+        self._setup(lambda fig: Dashboard(traj, fig), (14, 8), interval_ms, on_back, speed)
 
-    def _setup(self, make_dashboard, figsize, interval_ms: int, on_back=None) -> None:
+    def _setup(self, make_dashboard, figsize, interval_ms: int, on_back=None, speed: float = 1.0) -> None:
+        if speed <= 0:
+            raise ValueError(f"speed must be positive, got {speed}")
         self.on_back = on_back
+        self.interval_ms = interval_ms
+        self.speed = float(speed)
+        self._due, self._last_tick = 0.0, None
         with themed():
             self.fig = plt.figure(figsize=figsize)
             if self.fig.canvas.manager is not None:
@@ -36,7 +52,7 @@ class ReplayViewer:
             self.playing = False
             self._build_controls()
 
-        self.timer = self.fig.canvas.new_timer(interval=interval_ms)
+        self.timer = self.fig.canvas.new_timer(interval=self._timer_ms())
         self.timer.add_callback(self._tick)
         self.fig.canvas.mpl_connect("key_press_event", self._on_key)
         self._size = tuple(self.fig.get_size_inches())
@@ -61,13 +77,22 @@ class ReplayViewer:
             self.back_button.on_clicked(lambda _event: self.back())
             extra, x = (back_ax,), x + 1.12
         button_ax = L.axes(x, y + 0.08, 1.0, h - 0.16)
-        hints = "← →  step   /   space  play·pause   /   home end  jump"
+        speed_ax = L.axes(x + 1.08, y + 0.08, 0.62, h - 0.16)
+        self.speed_button = Button(speed_ax, speed_label(self.speed), color="white", hovercolor=GRIDLINE)
+        self.speed_button.label.set_color(INK)
+        for spine in speed_ax.spines.values():             # the theme hides top and right spines
+            spine.set_visible(True)
+            spine.set_color(INK)
+        self.speed_button.on_clicked(lambda _event: self.cycle_speed())
+        x += 0.7
+        hints = ["← → step", "space play", "+ − speed", "home end jump"]
         if getattr(self.dash, "choosers", None):
-            hints += "   /   ↑ ↓  rl agent"
+            hints.append("↑ ↓ rl agent")
         if hasattr(self.dash, "focus_on"):
-            hints += "   /   click  zoom"
+            hints.append("click zoom")
         if self.on_back is not None:
-            hints += "   /   esc  levels"
+            hints.append("esc levels")
+        hints = "  ·  ".join(hints)
         hint_w = len(hints) * 7.5 * 0.6 / 72                # mono: about 0.6 em per character
         slider_ax = L.axes(x + 1.28, y + 0.14, max(1.0, L.w - m - 0.2 - hint_w - 0.75 - (x + 1.28)), h - 0.28)
         self.button = Button(button_ax, "▶  play", color=ACCENT, hovercolor=ACCENT_DARK)
@@ -85,7 +110,7 @@ class ReplayViewer:
         self.slider.valtext.set_color(INK)
         self.slider.on_changed(self._on_slider)
         hint = L.text(L.w - m - 0.2, y + h / 2, hints, fontsize=7.5, color=MUTED, ha="right", va="center")
-        self._controls = (*card, *extra, slider_ax, button_ax, hint, *getattr(self.dash, "controls", ()),
+        self._controls = (*card, *extra, slider_ax, button_ax, speed_ax, hint, *getattr(self.dash, "controls", ()),
                           *getattr(self.dash, "focus_controls", ()))
 
     def back(self) -> None:
@@ -99,11 +124,38 @@ class ReplayViewer:
     def go(self, i: int) -> None:
         self.slider.set_val(max(0, min(i, self.last)))   # redraws through _on_slider
 
+    def _timer_ms(self) -> int:
+        return max(MIN_INTERVAL_MS, int(round(self.interval_ms / self.speed)))
+
+    def set_speed(self, speed: float) -> None:
+        """Play at `speed` times the normal rate (a frame every interval_ms / speed)."""
+        if speed <= 0:
+            raise ValueError(f"speed must be positive, got {speed}")
+        self.speed = float(speed)
+        self.timer.interval = self._timer_ms()
+        self.speed_button.label.set_text(speed_label(self.speed))
+        self.fig.canvas.draw_idle()
+
+    def cycle_speed(self) -> None:
+        """The next speed in SPEEDS, back to the first after the last (the speed button)."""
+        faster = [s for s in SPEEDS if s > self.speed]
+        self.set_speed(faster[0] if faster else SPEEDS[0])
+
+    def step_speed(self, step: int) -> None:
+        """One speed up (step 1) or down (-1) in SPEEDS, stopping at either end (+ and - keys)."""
+        if step > 0:
+            options = [s for s in SPEEDS if s > self.speed] or [SPEEDS[-1]]
+            self.set_speed(options[0])
+        else:
+            options = [s for s in SPEEDS if s < self.speed] or [SPEEDS[0]]
+            self.set_speed(options[-1])
+
     def toggle(self) -> None:
         self.playing = not self.playing
         if self.playing:
             if self.frame >= self.last:
                 self.go(0)
+            self._due, self._last_tick = 0.0, time.monotonic()
             self.timer.start()
         else:
             self.timer.stop()
@@ -113,9 +165,11 @@ class ReplayViewer:
     def show(self) -> None:
         plt.show()
 
-    def save(self, path, frame: Optional[int] = None, fps: int = 4) -> None:
-        """A .gif path saves every frame as an animation; any other image path saves one
-        frame (default: the last)."""
+    def save(self, path, frame: Optional[int] = None, fps: Optional[float] = None) -> None:
+        """A .gif path saves every frame as an animation (at `fps`, default 4 frames a second
+        times the speed); any other image path saves one frame (default: the last)."""
+        if fps is None:
+            fps = 4 * self.speed
         path = Path(path)
         visible = [artist.get_visible() for artist in self._controls]
         for artist in self._controls:
@@ -145,10 +199,20 @@ class ReplayViewer:
         self.fig.canvas.draw_idle()
 
     def _tick(self) -> None:
+        """Advance by however many frames are due since the last tick, so playback keeps its speed
+        when a frame takes longer to draw than the time between frames (it skips frames then)."""
         if self.frame >= self.last:
             self.toggle()
-        else:
-            self.go(self.frame + 1)
+            return
+        now = time.monotonic()
+        last = self._last_tick if self._last_tick is not None else now - self._timer_ms() / 1000
+        self._due += (now - last) * 1000 * self.speed / self.interval_ms
+        self._last_tick = now
+        step = int(self._due + 0.1)                 # a little slack for timer jitter
+        if step < 1:
+            return
+        self._due = max(0.0, self._due - step)
+        self.go(min(self.last, self.frame + step))
 
     def _on_key(self, event) -> None:
         jumps = {"right": self.frame + 1, "left": self.frame - 1, "home": 0, "end": self.last}
@@ -159,6 +223,10 @@ class ReplayViewer:
                 self.dash.unfocus()               # esc first closes the card in focus
             else:
                 self.back()
+        elif event.key in ("+", "="):
+            self.step_speed(1)
+        elif event.key in ("-", "_"):
+            self.step_speed(-1)
         elif event.key in ("up", "down") and hasattr(self.dash, "cycle"):
             self.dash.cycle(1 if event.key == "down" else -1)
         elif event.key in jumps:
@@ -172,7 +240,8 @@ class ComparisonViewer(ReplayViewer):
     shows it large until the next click or esc. Same controls and save() as ReplayViewer."""
 
     def __init__(self, trajs, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None,
-                 rl: Optional[str] = None):
+                 rl: Optional[str] = None, speed: float = 1.0):
         trajs = list(trajs)
         cards = len(comparison_slots(trajs))
-        self._setup(lambda fig: ComparisonDashboard(trajs, fig, rl=rl), figure_size(cards), interval_ms, on_back)
+        self._setup(lambda fig: ComparisonDashboard(trajs, fig, rl=rl), figure_size(cards), interval_ms, on_back,
+                    speed)

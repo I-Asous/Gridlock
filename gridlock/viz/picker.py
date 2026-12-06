@@ -57,12 +57,16 @@ class LevelPicker:
     """A window with one card per level. Choosing one opens a ComparisonViewer for it and closes
     this window; that viewer's "← levels" button brings the picker back."""
 
-    def __init__(self, trajectories, source: str = "", include_shipped: bool = True, interval_ms: int = 300):
+    def __init__(self, trajectories, source: str = "", include_shipped: bool = True, interval_ms: int = 300,
+                 speed: float = 1.0):
+        """`speed`: the playback speed the viewers open at. A viewer's speed is kept for the next
+        one when its "← levels" comes back here."""
         if not trajectories:
             raise ValueError("no episodes to choose from")
         self.trajectories = list(trajectories)
         self.source = source
         self.interval_ms = interval_ms
+        self.speed = speed
         self.levels = level_entries(self.trajectories, include_shipped)
         self.viewer = None
         self._open_window()
@@ -183,13 +187,15 @@ class LevelPicker:
         from gridlock.viz.replay import ComparisonViewer
 
         picked = pick_comparison(self.trajectories, scenario, seed)
-        self.viewer = ComparisonViewer(picked, interval_ms=self.interval_ms, on_back=self.reopen)
+        self.viewer = ComparisonViewer(picked, interval_ms=self.interval_ms, on_back=self.reopen, speed=self.speed)
         self.viewer.fig.show(warn=False)              # show the new window before closing this one
         plt.close(self.fig)
         return self.viewer
 
     def reopen(self) -> None:
         """Bring the picker back in a new window (called by the viewer's "← levels")."""
+        if self.viewer is not None:
+            self.speed = self.viewer.speed            # the next level opens at the speed chosen here
         self.viewer = None
         self._open_window()
         self.fig.show(warn=False)
