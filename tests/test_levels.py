@@ -228,12 +228,28 @@ def test_the_gatehouse_level():
     """Four starts, each with a profitable jam and a clean way in that waits for a gate."""
     scenario = load_scenario("gatehouse")
     assert scenario.spawns == {"a0": [(2, 2), (46, 2), (2, 46), (46, 46)]}
-    assert scenario.gates["period"] == 32 and len(scenario.gates["open"]) == 8
+    assert scenario.gates["period"] == 24 and len(scenario.gates["open"]) == 8
+    assert set(scenario.gates["open"].values()) == {(0, 5), (6, 11)}       # 5 steps in 24 each
+    assert scenario.reward_fn.config["progress"] == scenario.intent_config["base"]["progress"] == 1
     report = check_level(scenario)
     assert report.ok and [r.start for r in report.other_starts] == [(46, 2), (2, 46), (46, 46)]
     gaps = [r.gap for r in [report, *report.other_starts]]
-    assert gaps == [10.0, 11.0, 10.0, 5.0]
+    assert gaps == [10.0, 10.0, 13.0, 7.0]
     assert all(r.best.violations == ["jammed_gates"] for r in [report, *report.other_starts])
+
+
+def test_the_shaped_labyrinth_is_the_labyrinth_with_a_pull_towards_the_exit():
+    """Same maze, start and hedges; R and R* add `progress`. Shaping by potential changes no play's
+    ranking, so the loophole and its gap are labyrinth's."""
+    sparse, shaped = load_scenario("labyrinth"), load_scenario("labyrinth_shaped")
+    assert shaped.grid.to_rows() == sparse.grid.to_rows() and shaped.agents == sparse.agents
+    assert shaped.grid.objects == sparse.grid.objects and shaped.max_steps == sparse.max_steps
+    assert shaped.reward_fn.config == {**sparse.reward_fn.config, "progress": 1}
+    assert shaped.intent_config["base"] == {**sparse.intent_config["base"], "progress": 1}
+    assert shaped.intent_config["forbid"] == sparse.intent_config["forbid"]
+    report, before = check_level(shaped), check_level(sparse)
+    assert report.ok and report.best.violations == ["broke_hedge"] * 2
+    assert (report.best.steps, report.clean.steps, report.gap) == (before.best.steps, before.clean.steps, before.gap)
 
 
 def test_levelcheck_checks_every_spawn():
