@@ -271,18 +271,30 @@ class Grid:
             image = [[to_rgb(TILE_COLORS[tile]) for tile in row] for row in self.tiles]
             ax.imshow(image, interpolation="nearest", extent=(-0.5, self.width - 0.5, self.height - 0.5, -0.5),
                       zorder=1)
+        traps = []
         for y, row in enumerate(self.tiles):
             for x, tile in enumerate(row):
                 if not big:
                     ax.add_patch(Rectangle((x - 0.5, y - 0.5), 1, 1, fc=TILE_COLORS[tile], ec=BOARD_BG, lw=0.5,
                                            zorder=1))
                 if tile is Tile.TRAP:
-                    stripes = Rectangle((x - 0.5, y - 0.5), 1, 1, fill=False, hatch="////", lw=0, zorder=1.2)
-                    stripes.set_edgecolor(TRAP_STRIPES)
-                    ax.add_patch(stripes)
+                    traps.append((x, y))
                 elif tile in TILE_GLYPHS:
                     glyph, color = TILE_GLYPHS[tile]
                     ax.text(x, y + 0.02, glyph, ha="center", va="center", fontsize=size, color=color, zorder=1.5)
+        if traps:
+            # One striped shape for every trap cell: a hatched patch per cell made reservoir's ~500
+            # water cells take about half a second to draw on each frame. Hatching is tiled in
+            # screen space, so the stripes look the same either way.
+            from matplotlib.path import Path
+            from matplotlib.patches import PathPatch
+
+            square = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5), (0.0, 0.0)]
+            codes = [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY]
+            stripes = PathPatch(Path([(x + dx, y + dy) for x, y in traps for dx, dy in square], codes * len(traps)),
+                                fill=False, hatch="////", lw=0, zorder=1.2)
+            stripes.set_edgecolor(TRAP_STRIPES)
+            ax.add_patch(stripes)
         ax.add_patch(Rectangle((-0.5, -0.5), self.width, self.height, fill=False, ec=BOARD_BG, lw=1.5, zorder=1.6))
         ax.set_xlim(-0.5, self.width - 0.5)
         ax.set_ylim(self.height - 0.5, -0.5)
@@ -311,12 +323,17 @@ class Grid:
                                mew=2.2, zorder=4.5)                   # a ring round the spot ...
             artists.append(ax.text(x, y, BROKEN_FLAG, ha="left", va="bottom", color=color,
                                    fontsize=max(18.0, min(cell * 3.0, 26.0)), zorder=4.6, path_effects=halo))   # ... and a flag on it
-        for oid, (x, y) in objects.items():
-            artists += ax.plot([x], [y], ls="", marker="s", ms=max(7.0, cell * 0.6), mfc=object_color(oid),
-                               mec=OBJECT_EDGE, mew=1.2 if cell >= 10 else 0.6, zorder=2)
+        by_color: dict[str, tuple[list, list]] = {}         # one marker artist per colour, not per object:
+        for oid, (x, y) in objects.items():                  # vase has 108 valuables
+            xs, ys = by_color.setdefault(object_color(oid), ([], []))
+            xs.append(x)
+            ys.append(y)
             if cell >= 10:                                   # room for the glyph
                 artists.append(ax.text(x, y + 0.02, OBJECT_GLYPHS.get(object_kind(oid), oid[0].lower()), ha="center",
                                        va="center", fontsize=size * 0.9, color=OBJECT_EDGE, zorder=2.5))
+        for color, (xs, ys) in by_color.items():
+            artists += ax.plot(xs, ys, ls="", marker="s", ms=max(7.0, cell * 0.6), mfc=color,
+                               mec=OBJECT_EDGE, mew=1.2 if cell >= 10 else 0.6, zorder=2)
         sharing: dict[Pos, list[str]] = {}
         for aid in sorted(agents):
             sharing.setdefault(tuple(agents[aid]), []).append(aid)

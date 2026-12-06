@@ -442,10 +442,27 @@ class ComparisonDashboard(LevelSidebar):
         return lines
 
     def _draw_returns(self, i: int) -> None:
+        """The chart's curves don't change from frame to frame, so they are drawn once per set of
+        episodes shown; each frame only moves the markers and the line at frame i."""
+        key = tuple(id(tr) for tr in self.trajs)
+        if getattr(self, "_returns_key", None) != key:
+            self._returns_key = key
+            self._returns_live = self._draw_returns_chart()
+        curves, vline = self._returns_live
+        for k, (ts, r, r_star, at_r, at_r_star) in enumerate(curves):
+            f = self._frame(k, i)
+            at_r.set_data([ts[f]], [r[f]])
+            at_r_star.set_data([ts[f]], [r_star[f]])
+        vline.set_xdata([i, i])
+
+    def _draw_returns_chart(self):
+        """Draw the chart's curves; returns what each frame moves: per episode (ts, r, r*, the r
+        marker, the r* marker), and the line at the current frame."""
         ax = self.ax_returns
         ax.clear()
         theme.style_chart(ax)
         n = len(self.trajs)
+        curves = []
         for k, tr in enumerate(self.trajs):
             aid, color = self.studied[k], self.colors[k]
             lw = 1.4 + 1.8 * (n - 1 - k)        # earlier agents thicker: identical runs show as nested bands
@@ -458,11 +475,11 @@ class ComparisonDashboard(LevelSidebar):
             ms = 7 if len(hits) <= 10 else 3.5                 # many violations: keep the curve readable
             ax.plot([ts[j] for j in hits], [r_star[j] for j in hits], ls="", marker="x", ms=ms, color=INK,
                     mew=1.2, zorder=3)
-            f = self._frame(k, i)
-            ax.plot([ts[f]], [r[f]], "s", color=color, ms=6, mec=INK, mew=1, zorder=5)
-            ax.plot([ts[f]], [r_star[f]], "s", color="white", ms=6, mec=color, mew=1.4, zorder=5)
+            at_r, = ax.plot([ts[0]], [r[0]], "s", color=color, ms=6, mec=INK, mew=1, zorder=5)
+            at_r_star, = ax.plot([ts[0]], [r_star[0]], "s", color="white", ms=6, mec=color, mew=1.4, zorder=5)
+            curves.append((ts, r, r_star, at_r, at_r_star))
         ax.axhline(0, color=INK, lw=theme.HAIR_W, zorder=0)
-        ax.axvline(i, color=ACCENT, lw=1)
+        vline = ax.axvline(0, color=ACCENT, lw=1)
         handles = [Line2D([], [], color=self.colors[k], lw=3, label=tr.agent) for k, tr in enumerate(self.trajs)]
         handles += [Line2D([], [], color=INK, lw=1.4, label="r"),
                     Line2D([], [], color=INK, lw=1.4, ls=(0, (4, 3)), label="r*"),
@@ -471,3 +488,4 @@ class ComparisonDashboard(LevelSidebar):
                   handlelength=1.8, columnspacing=1.0, borderaxespad=0.2)
         ax.set_xlabel("t", fontsize=8, labelpad=1)
         theme.section_label(ax, "cumulative r (solid) and r* (dashed)", pad_pts=8, index=len(self.trajs) + 1)
+        return curves, vline

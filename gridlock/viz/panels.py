@@ -281,9 +281,16 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
     for scrolling. Returns how many lines are hidden below.
 
     Nothing is bold. With `rule_color`, each heading line after the first gets a hairline rule
-    above it instead, like the breakers between sections on a ruled sheet."""
-    ax.clear()
-    ax.axis("off")
+    above it instead, like the breakers between sections on a ruled sheet.
+
+    Redrawing the same `ax` removes only the lines drawn last time: clearing a whole axes each frame
+    makes matplotlib rebuild its ticks and spines, which dominated the viewer's frame time."""
+    drawn = getattr(ax, "_gridlock_lines", None)
+    if drawn is None or ax.axison:                   # first time here, or someone cleared the axes
+        ax.clear()
+        ax.axis("off")
+        drawn = ax._gridlock_lines = []
+    theme.clear_artists(drawn)
     family = theme.mono() if mono else theme.sans()
     box = ax.get_window_extent()
     if wrap:
@@ -313,11 +320,13 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
         lines = lines[:keep] + [(f"… {hidden} more{more}", MUTED if rule_color is None else rule_color)]
         tops = tops[:keep] + [tops[keep - 1] + 1]
     for k, ((text, color, *heading), top) in enumerate(zip(lines, tops)):
-        ax.annotate(text, xy=(0, 1), xycoords="axes fraction", xytext=(0, -top * line_pts),
-                    textcoords="offset points", va="top", ha="left", family=family, fontsize=fontsize, color=color)
+        drawn.append(ax.annotate(text, xy=(0, 1), xycoords="axes fraction", xytext=(0, -top * line_pts),
+                                 textcoords="offset points", va="top", ha="left", family=family, fontsize=fontsize,
+                                 color=color))
         if gap and k and heading and heading[0]:
             at = offset_copy(ax.transAxes, fig=fig, y=-(top - gap / 2 - 0.1) * line_pts, units="points")
-            ax.add_line(Line2D([0, 1], [1, 1], transform=at, color=rule_color, lw=theme.HAIR_W, clip_on=False))
+            drawn.append(ax.add_line(Line2D([0, 1], [1, 1], transform=at, color=rule_color, lw=theme.HAIR_W,
+                                            clip_on=False)))
     return hidden
 
 
