@@ -85,6 +85,7 @@ class LevelPicker:
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
         self.fig.canvas.mpl_connect("motion_notify_event", self._on_move)
         self.fig.canvas.mpl_connect("key_press_event", self._on_key)
+        self.fig.canvas.mpl_connect("draw_event", self._on_draw)
         self._size = tuple(self.fig.get_size_inches())
         self.fig.canvas.mpl_connect("resize_event", self._on_resize)
 
@@ -110,6 +111,13 @@ class LevelPicker:
                 r, c = divmod(k, cols)
                 self.cards.append(self._card(k, entry, MARGIN + c * (card_w + GAP), HEADER_H + r * (card_h + GAP),
                                              card_w, card_h))
+            # The hover highlights are overlays that a full redraw skips (animated): moving the mouse
+            # pastes back the last full redraw and draws only these, instead of all the boards.
+            self._glow = self.fig.add_artist(Rectangle((0, 0), 0, 0, transform=self.fig.transFigure, fill=False,
+                                                       ec=INK, lw=2.6, zorder=50, animated=True, visible=False))
+            self._chip_glow = self.fig.text(0, 0, "", fontsize=7.5, color=PAPER, va="center", zorder=51,
+                                            bbox=theme.box(INK), animated=True, visible=False)
+            self._background = None
 
     def _card(self, k: int, entry: dict, x: float, y: float, w: float, h: float) -> dict:
         L, live = self.layout, entry["recorded"]
@@ -226,18 +234,37 @@ class LevelPicker:
             k = None
         if (k, chip) == (self.hover, self.hover_chip):
             return
-        if self.hover is not None:
-            self.cards[self.hover]["patch"].set_linewidth(theme.RULE_W)
-        if self.hover_chip is not None:
-            self.hover_chip.get_bbox_patch().set_facecolor(PAPER)
-            self.hover_chip.set_color(INK)
         self.hover, self.hover_chip = k, chip
+        self._glow.set_visible(k is not None)
         if k is not None:
-            self.cards[k]["patch"].set_linewidth(2.6)
+            x0, y0, w, h = self.cards[k]["rect"]
+            self._glow.set_bounds(x0, y0, w, h)
+        self._chip_glow.set_visible(chip is not None)
         if chip is not None:
-            chip.get_bbox_patch().set_facecolor(INK)
-            chip.set_color(PAPER)
-        self.fig.canvas.draw_idle()
+            self._chip_glow.set_text(chip.get_text())
+            self._chip_glow.set_position(chip.get_position())
+        self._show_hover()
+
+    def _show_hover(self) -> None:
+        """Paint the hover overlays over the last full redraw, or ask for one if there is none."""
+        canvas = self.fig.canvas
+        if self._background is None or not getattr(canvas, "supports_blit", False):
+            canvas.draw_idle()
+            return
+        canvas.restore_region(self._background)
+        self._draw_overlays()
+        canvas.blit(self.fig.bbox)
+
+    def _draw_overlays(self) -> None:
+        for artist in (self._glow, self._chip_glow):
+            if artist.get_visible():
+                self.fig.draw_artist(artist)
+
+    def _on_draw(self, _event) -> None:
+        """After every full redraw: keep it (without the overlays) for _show_hover, then add them."""
+        if getattr(self.fig.canvas, "supports_blit", False):
+            self._background = self.fig.canvas.copy_from_bbox(self.fig.bbox)
+        self._draw_overlays()
 
     def _on_key(self, event) -> None:
         if event.key and event.key.isdigit() and event.key != "0":

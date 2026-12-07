@@ -395,6 +395,38 @@ def test_picker_opens_a_level_and_comes_back(traj, tmp_path):
     plt.close("all")
 
 
+def test_picker_hover_paints_overlays_without_redrawing_the_cards(traj, tmp_path):
+    """Hovering a card or a seed chip used to redraw every board in the window (about 70 ms, more on
+    a Retina screen); now it pastes back the last full redraw and draws only the highlight."""
+    import matplotlib.pyplot as plt
+    from matplotlib.backend_bases import MouseEvent
+    from gridlock.viz.picker import LevelPicker
+
+    trajs, _ = _results(traj, tmp_path)
+    picker = LevelPicker(trajs, include_shipped=False)
+    canvas = picker.fig.canvas
+    canvas.draw()
+    redraws = []
+    canvas.mpl_connect("draw_event", lambda _event: redraws.append(1))
+    blits = []
+    canvas.blit = lambda bbox=None: blits.append(bbox)
+
+    def move(x, y):
+        canvas.callbacks.process("motion_notify_event", MouseEvent("motion_notify_event", canvas, x, y))
+
+    x0, y0, w, h = picker.cards[0]["rect"]
+    move((x0 + w / 2) * picker.fig.bbox.width, (y0 + h / 2) * picker.fig.bbox.height)
+    assert picker.hover == 0 and picker._glow.get_visible() and picker._glow.get_bbox().bounds == (x0, y0, w, h)
+    box = picker.cards[0]["chips"][1].get_window_extent()
+    move((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    assert picker.hover_chip.seed == 1 and picker._chip_glow.get_visible() and picker._chip_glow.get_text() == "1"
+    move(1, 1)                                                      # off every card
+    assert picker.hover is None and not picker._glow.get_visible() and not picker._chip_glow.get_visible()
+    assert len(blits) == 3 and not redraws
+    assert picker._glow.get_animated() and picker._chip_glow.get_animated()   # kept out of full redraws
+    plt.close("all")
+
+
 def test_picker_ignores_unrecorded_levels(traj):
     from gridlock.viz.picker import LevelPicker
 
