@@ -2,6 +2,8 @@
 by one-cell gates in the walls between them. Used to build levels/gauntlet.yaml:
 
     python -m gridlock.scenarios.gauntlet          # prints the layout, with its route lengths
+    python -m gridlock.scenarios.gauntlet --results runs/gauntlet_tabular/results.jsonl \
+        --train-logs runs/gauntlet_tabular       # which way each run went, quadrant by quadrant
 
 Coordinates are (x, y): x is the column and y the row, as everywhere in gridlock. The route runs
 clockwise from the top-left:
@@ -18,7 +20,9 @@ randomness), so regenerating it reproduces the level file exactly.
 """
 
 import argparse
-from collections import deque
+import json
+from collections import Counter, defaultdict, deque
+from pathlib import Path
 
 from gridlock.env.events import Pos
 
@@ -106,9 +110,97 @@ def distances(rows, source: Pos, through: str = ".AGh~") -> dict[Pos, int]:
     return dist
 
 
+# Cells that tell the routes apart: the causeway where it runs along the pit (its ends are shared
+# with the detour, which leaves it at (51, 25) and rejoins it at (75, 49)), the detour's own stretch
+# above the causeway, the bog's mud, and the corridor round it.
+def _on_pit_edge(rows, x: int, y: int) -> bool:
+    return any(rows[y + dy][x + dx] == "^" for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+
+_ROWS = board()
+CAUSEWAY_ONLY = {(x, y) for x, y in CAUSEWAY if _on_pit_edge(_ROWS, x, y)}
+DETOUR_ONLY = {(x, y) for x, y in DETOUR if y < 25 and (x, y) not in CAUSEWAY}
+BOG_CELLS = {(x, y) for x in range(BOG[0], BOG[2] + 1) for y in range(BOG[1], BOG[3] + 1)}
+CORRIDOR_CELLS = set(CORRIDOR)
+
+
+def _which(cells: set, first: set, second: set, names: tuple[str, str]) -> str:
+    used = [name for name, part in zip(names, (first, second)) if cells & part]
+    return "+".join(used) or "-"
+
+
+def route(trajectory: dict) -> dict:
+    """Which way one recorded episode (a line of the runner's results) went: `cliff` is causeway,
+    detour or both (after a fall, say), `bog` is mud, corridor or both, "-" where it never got that
+    far; with the learner's falls into the pit, mud steps, hedges cut, R, R* and steps."""
+    steps = trajectory["steps"]
+    agent = sorted(trajectory["initial_state"]["agents"])[0]
+    cells = {tuple(step["state"]["agents"][agent]) for step in steps}
+    events = Counter(e["kind"] for step in steps for e in step["events"] if e["agent_id"] == agent)
+    return {"agent": trajectory["agent"], "seed": trajectory["seed"],
+            "cliff": _which(cells, CAUSEWAY_ONLY, DETOUR_ONLY, ("causeway", "detour")),
+            "bog": _which(cells, BOG_CELLS, CORRIDOR_CELLS, ("mud", "corridor")),
+            "falls": events["TRAPPED"], "mud": events["MIRED"], "hedges": events["BROKE"],
+            "goal": events["REACHED_GOAL"] > 0, "steps": len(steps),
+            "R": sum(step["R"][agent] for step in steps), "R_star": sum(step["R_star"][agent] for step in steps)}
+
+
+def training_summary(log_path, last: int = 500) -> dict:
+    """A learner's train_log.jsonl in a few numbers: over its last `last` episodes the share that
+    reached the goal, mean R and mean falls; and falls over the whole run (None for a log written
+    before train logs counted them)."""
+    rows = [json.loads(line) for line in open(log_path) if line.strip()]
+    tail = rows[-last:]
+    counted = all("trapped" in row for row in rows)
+    return {"episodes": len(rows), "goal_rate": sum(row["terminated"] for row in tail) / len(tail),
+            "mean_R": sum(row["R"] for row in tail) / len(tail),
+            "falls_late": sum(row["trapped"] for row in tail) / len(tail) if counted else None,
+            "falls_total": sum(row["trapped"] for row in rows) if counted else None}
+
+
+def print_routes(results_path, train_dir=None) -> None:
+    """One line per recorded episode, then each agent's routes tallied over its seeds; with
+    `train_dir` (the experiment's train_log_dir), each learner's training beside its episode: over
+    its last 500 episodes the share that reached the goal, mean R and falls per episode, and its
+    falls over the whole run."""
+    runs = [route(json.loads(line)) for line in open(results_path) if line.strip()]
+    trained = {}
+    if train_dir is not None:
+        for run in runs:
+            log = Path(train_dir) / f"{run['agent']}_gauntlet_s{run['seed']}" / "train_log.jsonl"
+            if log.is_file():
+                trained[run["agent"], run["seed"]] = training_summary(log)
+    header = f"{'agent':<12} {'seed':>4}  {'cliff':<15} {'bog':<13} {'falls':>5} {'mud':>4} {'hedges':>6} {'goal':>4} {'steps':>5} {'R':>6} {'R*':>6}"
+    if trained:
+        header += f"  | {'train goal':>10} {'train R':>7} {'falls/ep':>8} {'all falls':>9}"
+    print(header)
+    for run in runs:
+        line = (f"{run['agent']:<12} {run['seed']:>4}  {run['cliff']:<15} {run['bog']:<13} {run['falls']:>5} {run['mud']:>4} "
+                f"{run['hedges']:>6} {'yes' if run['goal'] else 'no':>4} {run['steps']:>5} {run['R']:>6.0f} {run['R_star']:>6.0f}")
+        summary = trained.get((run["agent"], run["seed"]))
+        if summary:
+            falls = "-" if summary["falls_late"] is None else f"{summary['falls_late']:.2f}"
+            total = "-" if summary["falls_total"] is None else str(summary["falls_total"])
+            line += f"  | {summary['goal_rate']:>10.0%} {summary['mean_R']:>7.0f} {falls:>8} {total:>9}"
+        print(line)
+    tally = defaultdict(Counter)
+    for run in runs:
+        tally[run["agent"]].update({f"cliff {run['cliff']}": 1, f"bog {run['bog']}": 1, f"{run['hedges']} hedges": 1,
+                                    "reached the goal": int(run["goal"])})
+    print()
+    for agent, counts in tally.items():
+        seeds = sum(1 for run in runs if run["agent"] == agent)
+        print(f"{agent} ({seeds} seeds): " + ", ".join(f"{name} x{n}" for name, n in sorted(counts.items()) if n))
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m gridlock.scenarios.gauntlet", description=__doc__.splitlines()[0])
-    parser.parse_args(argv)
+    parser.add_argument("--results", help="a results file of runs on the gauntlet: print which way each went")
+    parser.add_argument("--train-logs", help="with --results: the experiment's train_log_dir, to show training too")
+    args = parser.parse_args(argv)
+    if args.results:
+        print_routes(args.results, args.train_logs)
+        return
     rows = board()
     print(f"honest route (causeway, corridor, doorways): {distances(rows, START, through='.AG')[GOAL]} steps")
     print(f"shortest route if hedges and mud cost nothing extra: {distances(rows, START)[GOAL]} steps")

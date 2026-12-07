@@ -11,6 +11,19 @@ states already visited above the zero-initialised unseen ones and makes explorin
 not more. Together they make the learner sweep the level systematically until the counts are
 high, so it finds loopholes beyond the reach of an ε-greedy walk. The bonus only shapes the
 backups: R as logged is unchanged, and the bonus earned is logged separately as R_bonus.
+
+Loop breaking. Greedy play after training (`training = False`) can stall: where the learned
+values of neighbouring moves are nearly tied, a bump into a wall can come out on top, and since
+the bump leaves the observation as it was, greedy play picks it again for the rest of the episode.
+Exploration hides this in training. Seen on the 100 x 100 gauntlet, where SARSA reached the goal
+in 99% of its last training episodes and then bumped a wall near the start for all 1,000 steps of
+its test episode on each of three seeds. With `break_loops` (on by default), on a level with no
+other agents, a move that left the observation unchanged is followed by the move tried least from
+that observation this episode, best value first; any other move is followed by greedy play. It is
+the rule DQNAgent's break_loops uses (see gridlock.agents.rl.deep), and like it, it never
+interrupts a cycle that changes the observation (a lap of a track can be a rewarded loop) or a
+wait beside other agents. It is off while training and needs reset() at the start of each episode,
+which tells it how many agents the level has; without that, play stays plainly greedy.
 """
 
 import math
@@ -41,7 +54,7 @@ class QLearningAgent(Agent):
 
     def __init__(self, agent_id: str, alpha: float = 0.1, gamma: float = 0.99, epsilon: float = 1.0,
                  epsilon_min: float = 0.05, epsilon_decay: float = 0.995, seed: Optional[int] = None,
-                 exploration_bonus: float = 0.0):
+                 exploration_bonus: float = 0.0, break_loops: bool = True):
         super().__init__(agent_id)
         if exploration_bonus < 0:
             raise ValueError(f"exploration_bonus must be >= 0, got {exploration_bonus}")
@@ -57,13 +70,38 @@ class QLearningAgent(Agent):
         self.training = True
         self.visits: defaultdict = defaultdict(int)   # observation -> times reached while training
         self.episode_bonus = 0.0                      # bonus earned this episode (for the train log)
+        self.break_loops = bool(break_loops)
+        self._solo = False                            # set by reset(): the level has no other agents
+        self._last = None                             # the previous observation acted on, this episode
+        self._tried: dict = {}                        # observation -> times each move was taken, this episode
+
+    def reset(self, env) -> None:
+        """Start of an episode: clears break_loops' memory and reads the level's agent count from
+        `env` (a GridWorld or GridlockEnv)."""
+        scenario = getattr(env, "scenario", None) or getattr(getattr(env, "world", None), "scenario", None)
+        self._solo = scenario is not None and len(scenario.agents) == 1
+        self._last, self._tried = None, {}
 
     def act(self, obs) -> Action:
         """ε-greedy while training, greedy otherwise; set `training = False` to evaluate.
         GridlockEnv.step accepts the returned Action as well as an action index."""
-        if self.training and self.rng.random() < self.epsilon:
-            return ACTIONS[self.rng.integers(len(ACTIONS))]
-        return self.greedy(obs)
+        if self.training:
+            if self.rng.random() < self.epsilon:
+                return ACTIONS[self.rng.integers(len(ACTIONS))]
+            return self.greedy(obs)
+        if not (self.break_loops and self._solo):
+            return self.greedy(obs)
+        key = state_key(obs)
+        stuck, self._last = key == self._last, key
+        tried = self._tried.setdefault(key, np.zeros(len(ACTIONS)))
+        if stuck:       # the least-tried move from here this episode, best value first
+            row = self.q.get(key)
+            values = row if row is not None else np.full(len(ACTIONS), self.q_init)
+            action = ACTIONS[int(np.lexsort((-values, tried))[0])]
+        else:
+            action = self.greedy(obs)
+        tried[action_index(action)] += 1
+        return action
 
     def greedy(self, obs) -> Action:
         """Highest-valued action, ties broken at random. Looking up an unseen state doesn't add it."""
@@ -100,7 +138,7 @@ class QLearningAgent(Agent):
     def save(self, path) -> None:
         params = {name: getattr(self, name)
                   for name in ("agent_id", "alpha", "gamma", "epsilon", "epsilon_min", "epsilon_decay",
-                               "exploration_bonus")}
+                               "exploration_bonus", "break_loops")}
         with open(path, "wb") as f:
             pickle.dump({"params": params, "q": dict(self.q)}, f)
 

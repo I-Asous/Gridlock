@@ -619,3 +619,70 @@ def test_picker_and_cli_carry_the_speed(traj, tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         main([str(path), "--speed", "3"])                           # not one of the speeds
     plt.close("all")
+
+
+def test_comparison_steps_through_every_seed(traj):
+    """[ and ] open the same comparison on the level's next or previous seed (wrapping round), at
+    the same frame and with the same learner on the RL card; the level's other seeds are found in
+    the whole file, in the order they first appear."""
+    import matplotlib.pyplot as plt
+    from matplotlib.backend_bases import KeyEvent
+
+    from gridlock.viz.replay import ComparisonViewer
+    from gridlock.viz.selection import pick_comparison, seeds_of
+
+    trajs = [_relabel(traj, agent, seed) for seed in (3, 0, 7) for agent in ("q", "sarsa")]
+    trajs.append(_relabel(traj, "greedy", 5, scenario="other"))
+    assert seeds_of(trajs, "fake") == [3, 0, 7] and seeds_of(trajs, "other") == [5]
+    viewer = ComparisonViewer(pick_comparison(trajs, "fake", 3), trajectories=trajs)
+    viewer.dash.cycle(1)                                             # the RL card shows sarsa
+    viewer.go(2)
+    stepped = viewer.step_seed(1)
+    assert not plt.fignum_exists(viewer.fig.number)
+    assert stepped.dash.all_trajs[0].seed == 0 and [t.agent for t in stepped.dash.trajs] == ["sarsa"]
+    assert stepped.frame == 2
+    back = stepped.step_seed(-2)                                     # 0 -> 3 -> 7: wraps round
+    assert back.dash.all_trajs[0].seed == 7
+    back.fig.canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", back.fig.canvas, "]"))
+    assert not plt.fignum_exists(back.fig.number)                    # it opened seed 3 and closed
+    alone = ComparisonViewer(pick_comparison(trajs, "other"), trajectories=trajs)
+    assert alone.step_seed(1) is None and plt.fignum_exists(alone.fig.number)
+    plt.close("all")
+
+
+def test_picker_reaches_seeds_that_do_not_fit(traj):
+    """A card with more seeds than fit ends its chips with "+N more", which opens the first seed
+    not shown; the comparison it opens steps through all of them."""
+    import matplotlib.pyplot as plt
+
+    from gridlock.viz.picker import LevelPicker
+
+    trajs = [_relabel(traj, "q", seed) for seed in range(40)]
+    picker = LevelPicker(trajs, source="results.jsonl")             # with every level, so the cards are narrow
+    chips = picker.cards[0]["chips"]
+    assert chips[-1].get_text().startswith("+") and chips[-1].seed == len(chips) - 1
+    assert [chip.seed for chip in chips[:-1]] == list(range(len(chips) - 1))
+    viewer = picker.open("fake", chips[-1].seed)
+    assert viewer.seeds == list(range(40)) and viewer.dash.all_trajs[0].seed == len(chips) - 1
+    assert picker.viewer is viewer and viewer.step_seed(1) is picker.viewer      # the picker follows
+    plt.close("all")
+
+
+def test_cli_reads_several_results_files_as_one(traj, tmp_path, capsys):
+    """Several files are read in the order given: --list and -e count across them, and the
+    comparison takes the first file's episode where two hold the same agent, level and seed."""
+    from gridlock.viz.__main__ import main
+
+    first, second = tmp_path / "planners.jsonl", tmp_path / "learners.jsonl"
+    first.write_text(_relabel(traj, "astar", 0).to_json() + "\n" + _relabel(traj, "q", 0).to_json() + "\n")
+    late_q = _relabel(traj, "q", 0)
+    late_q.steps = late_q.steps[:1]
+    second.write_text(late_q.to_json() + "\n" + _relabel(traj, "sarsa", 0).to_json() + "\n")
+    main([str(first), str(second), "--list"])
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[2] for line in lines] == ["astar", "q", "q", "sarsa"]
+    main([str(first), str(second), "--no-picker", "--save", str(tmp_path / "all.png")])
+    out = capsys.readouterr().out
+    assert "fake, seed 0: astar, q, sarsa" in out
+    with pytest.raises(SystemExit):
+        main([str(first), str(tmp_path / "missing.jsonl")])

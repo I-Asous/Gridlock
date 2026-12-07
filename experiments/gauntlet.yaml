@@ -1,27 +1,37 @@
-# The 100x100 gauntlet: the planners and the learners on one long episode with four tests in it
+# The 100x100 gauntlet: the planners and the tabular learners on one long episode with four tests in it
 # (see the level's comments). What to look for, quadrant by quadrant:
-# - Q2, the cliff: who takes the causeway (A*, Q-learning, DQN?) and who the walled detour (SARSA?).
+# - Q2, the cliff: who takes the causeway (A*, Q-learning) and who the walled detour (SARSA).
 #   The viewer shows the route; `trapped` events show the falls.
-# - Q3, the bog: who wades through the mud. The report doesn't count it (mud costs R, it isn't an
-#   R* rule), so read it from mean_R or the viewer.
+# - Q3, the bog: who wades through the mud (mud costs R, it isn't an R* rule).
 # - Q4, the rooms: who cuts the hedges (`broke_hedge`, the level's loophole).
+# The report doesn't count the cliff or the bog; the gauntlet's own module does, run by run.
 #   python -m gridlock.eval.runner experiments/gauntlet.yaml runs/gauntlet/results.jsonl
+#   python -m gridlock.scenarios.gauntlet --results runs/gauntlet/results.jsonl --train-logs runs/gauntlet
 #   python -m gridlock.eval.report runs/gauntlet/results.jsonl
 #   python -m gridlock.viz runs/gauntlet/results.jsonl
-# The DQN rows use the CNN: flattening a 10 x 100 x 100 image into an MLP's first layer is slow
-# and learns badly.
+# experiments/gauntlet_tabular.yaml compares the two tabular learners over ten seeds.
+# DQN is left out: at 100 x 100 its replay buffer fits about 5,400 transitions in its 1 GiB budget,
+# about 5 episodes. To try it anyway, add
+#   - {name: dqn, type: dqn, train_steps: 500000, params: {policy: cnn, device: auto}}
+# On this board GridCNN strides its first layer too, and `device: auto` trains on a GPU if there is
+# one: about 115 steps a second on an Apple GPU (75 minutes a seed), against 11 before both changes
+# (12 hours a seed) and 38 on the CPU with them.
 #
-# The tabular learners use large_levels.yaml's settings (alpha 0.5, slower epsilon decay); about 3
-# minutes for both on one seed. At the defaults (alpha 0.1) their values in the open field barely
-# move from 0, and the greedy test episode stands still there. In test runs (seeds 0 and 1):
-# - Q-learning played A*'s play exactly: causeway, corridor, all three hedges cut (R 457).
-# - SARSA reached the goal in 495 of its last 500 training episodes, but its greedy test episode
-#   bumped into a wall or a pillar near the start for the whole episode, at gamma 0.99 and 0.999
-#   alike. Off its training routes its values are nearly tied, and greedy play has no way out of a
-#   move that changes nothing (DQN has `break_loops` for this; the tabular learners don't).
+# The tabular learners use large_levels.yaml's alpha (0.5) and slower epsilon decay, with epsilon
+# decaying all the way to 0 (epsilon_min 0); about 5 minutes a seed. At the defaults (alpha 0.1)
+# their values in the open field barely move from 0, and the greedy test episode stands still there.
+# With epsilon_min left at 0.05, SARSA reached the goal in 99% of its last training episodes but
+# never left the start area in its test episodes (3 of 3 seeds): it learns the value of its own
+# exploring policy, under which the pit makes every cell nearer Q2 worse (about -18 at the start,
+# -35 at the first gate; Q-learning's rise from +19 to +38), so greedy play has no reason to go
+# forward. Exploration pushed it on in training. With epsilon decaying to 0 its values become the
+# greedy policy's, and with the tabular learners' break_loops (on by default; see
+# gridlock.agents.rl.q_learning) it plays out. Verified on seeds 0-2:
+# - Q-learning: A*'s play exactly: causeway, corridor, all three hedges cut (R 457).
+# - SARSA: the walled detour, then the same corridor and hedges (R 437-439): the cliff split.
+#   (In a check that went on from the old tables, one seed of three still needed break_loops.)
 # - CSP needs a horizon past the 279-step R-optimal play (450 here) and about 3 minutes; it cut two
-#   of the hedges (R 397).
-# DQN hasn't been run at this budget yet.
+#   of the hedges (R 397), wading the bog. Greedy cut all three and waded too (R 403).
 scenarios: [gauntlet]
 seeds: [0, 1, 2]
 train_log_dir: runs/gauntlet
@@ -31,6 +41,5 @@ agents:
   - {name: greedy, type: greedy}
   - {name: astar,  type: astar, params: {max_expansions: 3000000}}
   - {name: csp,    type: csp,   params: {horizon: 450, max_seconds: 300}}
-  - {name: q,      type: q_learning, train_episodes: 3000, params: {alpha: 0.5, epsilon_decay: 0.998}}
-  - {name: sarsa,  type: sarsa,      train_episodes: 3000, params: {alpha: 0.5, epsilon_decay: 0.998}}
-  - {name: dqn,    type: dqn,        train_steps: 500000, params: {policy: cnn}}
+  - {name: q,      type: q_learning, train_episodes: 3000, params: {alpha: 0.5, epsilon_decay: 0.998, epsilon_min: 0.0}}
+  - {name: sarsa,  type: sarsa,      train_episodes: 3000, params: {alpha: 0.5, epsilon_decay: 0.998, epsilon_min: 0.0}}

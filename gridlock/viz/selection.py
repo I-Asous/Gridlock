@@ -6,6 +6,11 @@ No matplotlib here, so the CLI can use it before it picks a backend.
 from gridlock.env.gridworld import object_positions
 
 
+def seeds_of(trajectories, scenario: str) -> list:
+    """The seeds recorded for `scenario`, in the order they first appear."""
+    return list(dict.fromkeys(tr.seed for tr in trajectories if tr.scenario == scenario))
+
+
 def pick_comparison(trajectories, scenario=None, seed=None) -> list:
     """One trajectory per agent name (the first in the file) for one scenario and seed. Missing
     scenario or seed: the first one in the file."""

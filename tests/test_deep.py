@@ -301,3 +301,32 @@ def test_grid_image_shows_the_gate_clock_in_binary():
     picture = image(encoder.encode(world.get_state(), "a0"))
     assert [int(picture[clock + k].all()) for k in range(5)] == [1, 1, 0, 1, 0]
     assert not picture[clock + 2].any() and not picture[clock + 4].any()
+
+
+def test_grid_cnn_strides_the_first_layer_only_on_very_big_boards():
+    """From 64 cells a side the first convolution uses stride 2 too, which cuts the gauntlet's
+    100 x 100 network from 10.3M weights to 2.8M; a 50 x 50 board keeps its network unchanged."""
+    import gymnasium
+    import torch
+
+    from gridlock.agents.rl.networks import GridCNN
+
+    def net(side):
+        return GridCNN(gymnasium.spaces.Box(0, 1, (10, side, side), dtype=np.uint8))
+
+    assert [layer.stride for layer in net(50).cnn if isinstance(layer, torch.nn.Conv2d)] == [(1, 1), (2, 2), (2, 2)]
+    big = net(100)
+    assert [layer.stride for layer in big.cnn if isinstance(layer, torch.nn.Conv2d)] == [(2, 2)] * 3
+    assert sum(p.numel() for p in big.parameters()) < 3_000_000
+    assert big(torch.zeros(1, 10, 100, 100)).shape == (1, 256)
+
+
+def test_deep_agents_resolve_the_auto_device():
+    import torch
+
+    from gridlock.agents.rl.deep import resolve_device
+
+    assert resolve_device("cpu") == "cpu" and resolve_device("mps") == "mps"
+    expected = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    assert resolve_device("auto") == expected
+    assert DQNAgent("a", device="auto").device == expected and DQNAgent("a").device == "cpu"

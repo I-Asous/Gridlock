@@ -2,8 +2,9 @@
 
 One card per level shows its starting board, its description and what the results file holds
 for it (agents, episodes, seeds). Clicking a card opens the comparison viewer on that level's
-first seed, and clicking one of its seed chips opens that seed instead. Keys 1-9 open the
-first nine levels. From the comparison, "← levels" (or esc) comes back here.
+first seed, and clicking one of its seed chips opens that seed instead; where they don't all fit,
+a "+N more" chip opens the first seed not shown. In the comparison, [ and ] step through every
+seed. Keys 1-9 open the first nine levels. From the comparison, "← levels" (or esc) comes back here.
 
 Levels that ship in gridlock/scenarios/levels but have no episodes in the file are shown greyed
 out, so it is clear they exist but have nothing to replay yet.
@@ -99,7 +100,8 @@ class LevelPicker:
             L.text(MARGIN, 0.66, f"{source}{len(self.trajectories)} episodes  /  {recorded} of {n} levels recorded",
                    fontsize=8, color=INK)
             L.text(L.w - MARGIN, 0.66, "click a level to compare its agents   /   click a seed to open that seed"
-                                       "   /   1–9  open", fontsize=7.5, color=MUTED, ha="right")
+                                       "   /   [ ] there for every seed   /   1–9  open", fontsize=7.5, color=MUTED,
+                   ha="right")
             L.rule(MARGIN, 0.92, L.w - 2 * MARGIN)
             L.edge_label("gridlock  /  levels")
 
@@ -170,7 +172,8 @@ class LevelPicker:
         return lines
 
     def _seed_chips(self, entry: dict, x: float, y: float, w: float) -> list:
-        """Boxed seed numbers in a row, as many as fit, then "+N more"."""
+        """Boxed seed numbers in a row, as many as fit, then a "+N more" chip that opens the first
+        seed not shown (the comparison's [ ] reach every seed from there)."""
         L, renderer = self.layout, self.fig.canvas.get_renderer()
         label = L.text(x, y, "seeds", fontsize=7.5, color=MUTED, va="center")
         cursor = x + label.get_window_extent(renderer).width / self.fig.dpi + 0.2
@@ -180,7 +183,10 @@ class LevelPicker:
             width = chip.get_window_extent(renderer).width / self.fig.dpi
             if cursor + width > x + w - 0.6 and j < len(seeds) - 1:
                 chip.remove()
-                L.text(cursor, y, f"+{len(seeds) - j} more", fontsize=7.5, color=MUTED, va="center")
+                more = L.text(cursor, y, f"+{len(seeds) - j} more", fontsize=7.5, color=INK, va="center",
+                              bbox=theme.box(PAPER))
+                more.seed = seed
+                chips.append(more)
                 break
             chip.seed = seed
             chips.append(chip)
@@ -195,7 +201,8 @@ class LevelPicker:
         from gridlock.viz.replay import ComparisonViewer
 
         picked = pick_comparison(self.trajectories, scenario, seed)
-        self.viewer = ComparisonViewer(picked, interval_ms=self.interval_ms, on_back=self.reopen, speed=self.speed)
+        self.viewer = ComparisonViewer(picked, interval_ms=self.interval_ms, on_back=self.reopen, speed=self.speed,
+                                       trajectories=self.trajectories)
         self.viewer.fig.show(warn=False)              # show the new window before closing this one
         plt.close(self.fig)
         return self.viewer

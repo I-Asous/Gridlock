@@ -321,6 +321,75 @@ def test_sarsa_learns_shortest_path():
     assert path == [Action.RIGHT] * 5 and reached and total == 5.0
 
 
+# --- Loop breaking at test time --------------------------------------------------------------
+
+STAY_LEFT_RIGHT = (0.0, 0.0, 4.0, 3.0, 5.0, 0.0)        # UP DOWN LEFT RIGHT STAY INTERACT
+
+
+def rated(cls, values, length=6, **kwargs):
+    """A learner whose table rates the moves `values` in every cell of the corridor."""
+    agent = cls("a", seed=0, **kwargs)
+    for x in range(length):
+        agent.q[(x, 0)] = np.array(values)
+    agent.training = False
+    return agent
+
+
+def evaluate(env, agent):
+    """One test episode as the runner plays it: reset() first, then act until the episode ends."""
+    obs, _ = env.reset(seed=0)
+    agent.reset(env)
+    for t in range(1, env.unwrapped.world.max_steps + 1):
+        obs, _, terminated, truncated, _ = env.step(agent.act(obs))
+        if terminated or truncated:
+            return terminated, t
+
+
+@pytest.mark.parametrize("cls", [QLearningAgent, SARSAAgent])
+def test_tabular_learners_break_the_loop_of_standing_still(cls):
+    """A table that rates STAY best, then LEFT (into the wall at x = 0), then RIGHT, stands still
+    forever under greedy play. With break_loops, a move that changed nothing is followed by the move
+    tried least from there this episode, so it works its way along the corridor (the counts last
+    the episode: pushed out of a cell it would stand still in, it tries something new on return)."""
+    short = dict(length=4, max_steps=60)
+    assert evaluate(corridor(**short), rated(cls, STAY_LEFT_RIGHT, 4, break_loops=False)) == (False, 60)
+    assert evaluate(corridor(**short), rated(cls, STAY_LEFT_RIGHT, 4)) == (True, 30)
+
+
+def test_tabular_loop_breaking_leaves_a_lap_alone():
+    """Only a move that left the observation unchanged counts. A cycle that changes it (here
+    x = 0 -> 1 -> 0, as on a lap of a track that pays every lap) gets the greedy move every time."""
+    agent = QLearningAgent("a", seed=0)
+    agent.q[(0, 0)][RIGHT] = 1.0
+    agent.q[(1, 0)][ACTIONS.index(Action.LEFT)] = 1.0
+    agent.training = False
+    agent.reset(corridor())
+    cells = [np.array([0, 0]), np.array([1, 0])] * 4
+    assert [agent.act(obs) for obs in cells] == [Action.RIGHT, Action.LEFT] * 4
+
+
+def test_tabular_loop_breaking_only_at_test_time_and_alone():
+    """With another agent on the level an unchanged observation can be a sensible wait, and while
+    training ε-greedy play is left as it is; in both cases the greedy move is repeated."""
+    with_other = corridor(others=("b",))
+    agent = rated(QLearningAgent, STAY_LEFT_RIGHT)
+    agent.reset(with_other)
+    agent.q[(0, 0, 0, 0)] = np.array(STAY_LEFT_RIGHT)            # a at x = 0, b at x = 0
+    assert [agent.act(np.array([0, 0, 0, 0])) for _ in range(3)] == [Action.STAY] * 3
+    training = rated(QLearningAgent, STAY_LEFT_RIGHT, epsilon=0.0, epsilon_min=0.0)
+    training.training = True
+    training.reset(corridor())
+    assert [training.act(np.array([0, 0])) for _ in range(3)] == [Action.STAY] * 3
+    unreset = rated(QLearningAgent, STAY_LEFT_RIGHT)            # no reset(): plain greedy play
+    assert [unreset.act(np.array([0, 0])) for _ in range(3)] == [Action.STAY] * 3
+
+
+def test_break_loops_survives_save_and_load(tmp_path):
+    SARSAAgent("a", break_loops=False).save(tmp_path / "off.pkl")
+    assert SARSAAgent.load(tmp_path / "off.pkl").break_loops is False
+    assert SARSAAgent("a").break_loops
+
+
 class RecordingSARSA(SARSAAgent):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -426,3 +495,18 @@ def test_agents_package_never_imports_intent():
             if any(name == "gridlock.intent" or name.startswith("gridlock.intent.") for name in names):
                 offenders.append(str(path))
     assert offenders == []
+
+
+def test_train_log_counts_falls_into_traps():
+    """Each training row has `trapped`: the learner's falls into a trap that episode. Here every
+    move RIGHT from the start steps onto the trap and lands back at the start."""
+    from gridlock.scenarios.loader import parse_scenario
+
+    level = parse_scenario({"name": "pit", "layout": ["#####", "#A^G#", "#####"], "legend": {"A": {"agent": "a"}},
+                            "reward": {"step": -1, "goal": 10}})
+    env = GridlockEnv(GridWorld(level, max_steps=5), "a")
+    agent = QLearningAgent("a", epsilon=0.0, epsilon_min=0.0, alpha=0.0, seed=0)
+    agent.q[(1, 1)][RIGHT] = 1.0
+    rows = train_agent(env, agent, episodes=2, seed=0)
+    assert [row["trapped"] for row in rows] == [5, 5]
+    assert train_agent(corridor(), QLearningAgent("a", seed=0), episodes=1)[0]["trapped"] == 0
