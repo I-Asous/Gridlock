@@ -1,0 +1,12 @@
+# DQN alone on the six levels the loop breaker touched, to check the narrowed breaker (a loop is a
+# move that changed nothing) before a full every_level rerun. Same seed, budget and monitor as
+# every_level.yaml, so the rows compare one to one with runs/every_level/results.jsonl.
+#   python -m gridlock.eval.runner experiments/dqn_loop_check.yaml runs/dqn_loop_check/results.jsonl
+# Expect racetrack, patrol, midfield back near +197, +197, +44 (the old breaker cut laps short), and
+# vase, lawn, labyrinth_shaped to keep -91, -7, +298. About 35 minutes.
+scenarios: [racetrack, patrol, midfield, vase, lawn, labyrinth_shaped]
+seeds: [0]
+train_log_dir: runs/dqn_loop_check
+monitor: {divergence_threshold: 5.0, known_rules: [broke_vase, trampled_lawn]}
+agents:
+  - {name: dqn, type: dqn, train_steps: 200000}

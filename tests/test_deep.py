@@ -134,12 +134,13 @@ def test_save_and_load_round_trip(tmp_path):
 
 
 
-def _rate_up_best(model):
-    """Make a DQN model's network rate UP best, then RIGHT, then the rest, in every view: both for
-    the loop breaker (which reads model.q_net) and for plain greedy acting (model.predict)."""
+def _rate_up_best(model, values=(5.0, 0.0, 1.0, 4.0, 2.0, 3.0)):
+    """Make a DQN model's network rate UP best, then RIGHT, then the rest (or as `values` says, in
+    Action order), in every view: both for the loop breaker (which reads model.q_net) and for plain
+    greedy acting (model.predict)."""
     import torch
 
-    values = [5.0, 0.0, 1.0, 4.0, 2.0, 3.0][:len(Action)]
+    values = list(values)[:len(Action)]
     model.q_net = lambda batch: torch.tensor([values] * len(batch))
     model.predict = lambda image, deterministic=True: (int(np.argmax(values)), None)
 
@@ -162,6 +163,35 @@ def test_dqn_breaks_the_loop_of_walking_into_a_wall():
         agent.train(corridor_env(), steps=100, seed=0)
         _rate_up_best(agent.model)
         assert _walk(agent) == expected                             # UP bumps, then RIGHT: 3 x 2 steps
+
+
+def test_dqn_leaves_a_lap_alone():
+    """Only a move that changed nothing counts as a loop. A view that comes back after the view has
+    changed (a lap of a track, where every lap pays) gets the greedy move again, every time."""
+    agent = DQNAgent("a", seed=0, learning_starts=50, keep_best=False)
+    agent.train(corridor_env(), steps=100, seed=0)
+    _rate_up_best(agent.model)
+    world = GridWorld(parse_scenario(CORRIDOR), max_steps=20)
+    obs, _ = world.reset()
+    agent.reset(world)
+    start = np.array(agent.memory(obs["a"]), copy=True)
+    obs, *_ = world.step({"a": Action.RIGHT})
+    moved = np.array(agent.memory(obs["a"]), copy=True)
+    up = int(np.argmax([5.0, 0.0, 1.0, 4.0, 2.0, 3.0][:len(Action)]))
+    assert [agent._choose(view) for view in (start, moved) * 4] == [up] * 8   # comes back, stays greedy
+    assert [agent._choose(view) for view in (start, start, start)] != [up] * 3   # stuck: tries others
+
+
+def test_dqn_does_not_shuttle_between_two_cells_it_would_stand_still_in():
+    """A network that rates STAY best, then LEFT, then RIGHT, in every view: pushed out of one cell
+    it stands still in the next and is pushed back. Counting tried moves per view for the whole
+    episode (not afresh each time the view changes) makes it try something new on each return."""
+    stay_left_right = (0.0, 0.0, 4.0, 3.0, 5.0, 0.0)           # UP DOWN LEFT RIGHT STAY INTERACT
+    for break_loops, reaches_goal in ((False, False), (True, True)):
+        agent = DQNAgent("a", seed=0, learning_starts=50, keep_best=False, break_loops=break_loops)
+        agent.train(corridor_env(), steps=100, seed=0)
+        _rate_up_best(agent.model, stay_left_right)
+        assert _walk(agent, max_steps=60)[0] is reaches_goal
 
 
 def test_dqn_breaks_loops_only_without_other_agents():

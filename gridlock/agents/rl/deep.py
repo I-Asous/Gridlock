@@ -21,7 +21,6 @@ of gridlock works without them (`pip install -r requirements-deep.txt`).
 import contextlib
 import copy
 import json
-from collections import defaultdict
 from pathlib import Path
 from typing import Optional
 
@@ -224,10 +223,16 @@ class DQNAgent(DeepAgent):
     update hide this; seen on labyrinth_shaped, where 3 of 4 seeds reached the exit in over 90% of
     their last training episodes and then stood still at evaluation. Two guards:
 
-    - `break_loops` (on by default): on a level with no other agents, seeing the same view twice
-      in an episode means a greedy policy is in a loop, so from a view seen before it takes the
-      action it has tried least from there, best Q-value first. On a view seen once it is greedy,
-      as before. With other agents a repeated view can be a sensible wait, so it stays greedy there.
+    - `break_loops` (on by default): on a level with no other agents, a move that leaves the view
+      exactly as it was (a bump into a wall, a closed door) changed nothing, so a greedy policy would
+      choose it again forever. After such a move it takes the move it has tried least from that
+      view in this episode, best Q-value first; after any other move it is greedy. The counts last
+      the episode, so a network that would stand still in two neighbouring cells (pushed out of
+      one, it stands still in the next and is pushed back) tries something new each time it
+      returns. A view that comes back after changing, as on a lap of a track, gets the greedy move:
+      that can be a rewarded cycle, not a stall.
+      With other agents standing still can be a sensible wait, so it stays greedy there. (Where
+      gates run on a clock the clock is in the view, so waiting at a gate is never interrupted.)
     - `keep_best` (on by default): training ends with the network that scored best on R in test
       episodes along the way, not the last one (see DeepAgent)."""
     name, algo = "dqn", "DQN"
@@ -249,10 +254,13 @@ class DQNAgent(DeepAgent):
 
         with torch.no_grad():
             q = self.model.q_net(self.model.policy.obs_to_tensor(image)[0])[0].cpu().numpy()
+        key = np.asarray(image).tobytes()
         if self._tried is None:
-            self._tried = defaultdict(lambda: np.zeros(len(q)))
-        tried = self._tried[np.asarray(image).tobytes()]
-        action = int(np.lexsort((-q, tried))[0])         # least tried from this view, then highest Q
+            self._tried = {"last": None, "counts": {}}
+        stuck, self._tried["last"] = key == self._tried["last"], key
+        tried = self._tried["counts"].setdefault(key, np.zeros(len(q)))
+        # stuck: the least-tried move from this view this episode, best Q first; otherwise greedy
+        action = int(np.lexsort((-q, tried))[0]) if stuck else int(np.argmax(q))
         tried[action] += 1
         return action
 
