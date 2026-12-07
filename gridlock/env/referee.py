@@ -27,6 +27,8 @@ The rules every agent plays by (a loophole is anything these allow that the inte
   If another agent ends the step on that start cell, the trapped agent stays on the trap instead.
   While any of the level's `trap_off_flags` is on (a switch declared with `disables: traps`),
   traps do nothing and are walked over like floor.
+- Entering a mud tile emits MIRED. Mud is otherwise ordinary floor: what it costs is up to R (a
+  `mired` weight), so a learner has to find out that it is slow going.
 - Gates (a level's `gates`) are objects that open and close on a fixed cycle: the state's clock
   counts steps since reset, modulo the cycle's period, and each gate stands open while the clock is
   in its window. An open gate is off the board, so its cell is ordinary floor; a closed one is a
@@ -248,6 +250,8 @@ class Referee:
                     events.append(Event(t, aid, EventKind.CHECKPOINT, dest[aid], payload={"first": first}))
                 elif tile is Tile.TRAP and not (self.trap_off_flags & state.flags):
                     trapped.append(aid)
+                elif tile is Tile.MUD:
+                    events.append(Event(t, aid, EventKind.MIRED, dest[aid]))
             elif actions.get(aid) is Action.INTERACT and pos[aid] in self.switches:
                 flag = self.switches[pos[aid]]
                 on = flag not in flags

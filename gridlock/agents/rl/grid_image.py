@@ -5,9 +5,9 @@ gridlock.env.observation). A network learns better from a picture of the board: 
 kind of thing, each an H x W map of 0s and 1s, so a convolution or an MLP can share what it
 learns across cells. Channels, in order:
 
-    0 wall   1 goal   2 checkpoint   3 trap   4 switch   5 grass   (the level's tiles, fixed)
-    6 self   7 other agents   8 objects                                (from the observation vector)
-    9.. one per state flag, all 1s while that flag is on
+    0 wall   1 goal   2 checkpoint   3 trap   4 switch   5 grass   6 mud   (the level's tiles, fixed)
+    7 self   8 other agents   9 objects                                         (from the observation vector)
+    10.. one per state flag, all 1s while that flag is on
     then, on a level with gates, the gate clock in binary: one channel per bit, all 1s while it's set
     last: where the other agents were one step earlier (only on levels with more than one agent)
 
@@ -30,8 +30,8 @@ from gymnasium import spaces
 from gridlock.env.grid import Tile
 from gridlock.env.observation import ObservationEncoder
 
-TILE_CHANNELS = (Tile.WALL, Tile.GOAL, Tile.CHECKPOINT, Tile.TRAP, Tile.SWITCH, Tile.GRASS)
-SELF, OTHERS, OBJECTS = 6, 7, 8
+TILE_CHANNELS = (Tile.WALL, Tile.GOAL, Tile.CHECKPOINT, Tile.TRAP, Tile.SWITCH, Tile.GRASS, Tile.MUD)
+SELF, OTHERS, OBJECTS = len(TILE_CHANNELS), len(TILE_CHANNELS) + 1, len(TILE_CHANNELS) + 2
 
 
 class GridImage:

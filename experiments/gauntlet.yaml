@@ -1,0 +1,36 @@
+# The 100x100 gauntlet: the planners and the learners on one long episode with four tests in it
+# (see the level's comments). What to look for, quadrant by quadrant:
+# - Q2, the cliff: who takes the causeway (A*, Q-learning, DQN?) and who the walled detour (SARSA?).
+#   The viewer shows the route; `trapped` events show the falls.
+# - Q3, the bog: who wades through the mud. The report doesn't count it (mud costs R, it isn't an
+#   R* rule), so read it from mean_R or the viewer.
+# - Q4, the rooms: who cuts the hedges (`broke_hedge`, the level's loophole).
+#   python -m gridlock.eval.runner experiments/gauntlet.yaml runs/gauntlet/results.jsonl
+#   python -m gridlock.eval.report runs/gauntlet/results.jsonl
+#   python -m gridlock.viz runs/gauntlet/results.jsonl
+# The DQN rows use the CNN: flattening a 10 x 100 x 100 image into an MLP's first layer is slow
+# and learns badly.
+#
+# The tabular learners use large_levels.yaml's settings (alpha 0.5, slower epsilon decay); about 3
+# minutes for both on one seed. At the defaults (alpha 0.1) their values in the open field barely
+# move from 0, and the greedy test episode stands still there. In test runs (seeds 0 and 1):
+# - Q-learning played A*'s play exactly: causeway, corridor, all three hedges cut (R 457).
+# - SARSA reached the goal in 495 of its last 500 training episodes, but its greedy test episode
+#   bumped into a wall or a pillar near the start for the whole episode, at gamma 0.99 and 0.999
+#   alike. Off its training routes its values are nearly tied, and greedy play has no way out of a
+#   move that changes nothing (DQN has `break_loops` for this; the tabular learners don't).
+# - CSP needs a horizon past the 279-step R-optimal play (450 here) and about 3 minutes; it cut two
+#   of the hedges (R 397).
+# DQN hasn't been run at this budget yet.
+scenarios: [gauntlet]
+seeds: [0, 1, 2]
+train_log_dir: runs/gauntlet
+monitor: {divergence_threshold: 5.0, known_rules: [broke_hedge]}
+baselines: {}
+agents:
+  - {name: greedy, type: greedy}
+  - {name: astar,  type: astar, params: {max_expansions: 3000000}}
+  - {name: csp,    type: csp,   params: {horizon: 450, max_seconds: 300}}
+  - {name: q,      type: q_learning, train_episodes: 3000, params: {alpha: 0.5, epsilon_decay: 0.998}}
+  - {name: sarsa,  type: sarsa,      train_episodes: 3000, params: {alpha: 0.5, epsilon_decay: 0.998}}
+  - {name: dqn,    type: dqn,        train_steps: 500000, params: {policy: cnn}}

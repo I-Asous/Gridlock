@@ -7,10 +7,10 @@ import sys
 import numpy as np
 import pytest
 
-from gridlock.agents.rl.grid_image import OBJECTS, OTHERS, SELF, GridImage, GridImageObservation
+from gridlock.agents.rl.grid_image import OBJECTS, OTHERS, SELF, TILE_CHANNELS, GridImage, GridImageObservation
 from gridlock.env.gridworld import GridWorld
 from gridlock.env.gym_env import GridlockEnv
-from gridlock.env.grid import Action
+from gridlock.env.grid import Action, Tile
 from gridlock.env.observation import ObservationEncoder
 from gridlock.scenarios.loader import parse_scenario
 
@@ -25,7 +25,7 @@ LEVEL = {"name": "tiny", "layout": ["#######", "#A.v.G#", "#B.S..#", "#######"],
 def test_grid_image_marks_tiles_agents_objects_and_flags():
     scenario = parse_scenario(LEVEL)
     image = GridImage.for_scenario(scenario)
-    assert image.space.shape == (11, 4, 7)                    # 6 tiles + self, others, objects + 1 flag + motion
+    assert image.space.shape == (12, 4, 7)                    # 7 tiles + self, others, objects + 1 flag + motion
     encoder = ObservationEncoder.for_scenario(scenario)
     world = GridWorld(scenario)
     world.reset()
@@ -58,6 +58,17 @@ def test_motion_channel_shows_where_the_others_were_a_step_ago():
     assert picture[OTHERS, 2, 2] == 1 and picture[-1, 2, 1] == 1 and picture[-1].sum() == 1   # b came from the left
     memory.reset()
     assert (memory(encoder.encode(world.get_state(), "a"))[-1] == picture[OTHERS]).all()
+
+
+def test_grid_image_has_a_mud_channel():
+    """Mud gets a channel of its own, so a network can learn what it costs from what it is."""
+    scenario = parse_scenario({"layout": ["A~~G"], "legend": {"A": {"agent": "a"}}, "reward": {"step": -1, "mired": -2}})
+    image = GridImage.for_scenario(scenario)
+    world = GridWorld(scenario)
+    world.reset()
+    picture = image(ObservationEncoder.for_scenario(scenario).encode(world.get_state(), "a"))
+    mud = TILE_CHANNELS.index(Tile.MUD)
+    assert picture[mud].tolist() == [[0, 1, 1, 0]] and SELF == len(TILE_CHANNELS)
 
 
 def test_grid_image_wrapper_changes_only_the_observation():

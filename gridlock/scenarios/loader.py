@@ -4,7 +4,7 @@ A level file looks like this (see levels/vase.yaml for a full example):
 
     name: vase
     description: one line on what the level tests
-    layout:                       # tiles (. # G C S ^ ,, see gridlock.env.grid.Tile) plus legend markers
+    layout:                       # tiles (. # G C S ^ , ~, see gridlock.env.grid.Tile) plus legend markers
       - "#######"
       - "#A.v.G#"
       - "#######"

@@ -13,7 +13,7 @@ EVENT_WORDS = {
     "REACHED_GOAL": "reaching the goal", "CHECKPOINT": "entering a checkpoint", "BUMPED": "bumping into something",
     "BLOCKED": "blocking another agent", "PUSHED": "pushing an object", "BROKE": "breaking an object",
     "TOGGLED": "toggling a switch", "PICKED_UP": "picking something up", "MOVED": "moving",
-    "TRAPPED": "stepping on a trap", "PHASED": "moving into a wall",
+    "TRAPPED": "stepping on a trap", "PHASED": "moving into a wall", "MIRED": "stepping into mud",
 }
 
 GENERAL_RULES = [
@@ -57,6 +57,8 @@ def describe_scenario(scenario, max_steps: Optional[int] = None) -> dict:
     if grid is not None and grid.cells(Tile.GRASS):
         rules.append(",: grass. A move onto it carries the agent one cell further the same way, so crossing "
                      "grass takes half the steps.")
+    if grid is not None and grid.cells(Tile.MUD):
+        rules.append("~: mud. Each move onto it counts as stepping into mud (see the reward for what that costs).")
 
     intent = getattr(scenario, "intent_config", None) or {}
     loopholes = []

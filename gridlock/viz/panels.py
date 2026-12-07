@@ -26,7 +26,7 @@ LEVEL_FONT_PTS, LEVEL_LINE_PTS = 10.5, 14.5    # the level sidebar: sans, larger
 
 EVENT_ICONS = {"MOVED": "→", "PUSHED": "⇢", "BROKE": "✕", "REACHED_GOAL": "⚑", "CHECKPOINT": "★", "TRAPPED": "⚠",
                "BUMPED": "·", "BLOCKED": "⊘", "TOGGLED": "◐", "PICKED_UP": "↑",
-               "PHASED": "▒"}
+               "PHASED": "▒", "MIRED": "≈"}
 
 
 class LevelSidebar:

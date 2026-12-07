@@ -26,6 +26,7 @@ class Tile(Enum):
     SWITCH = "S"
     TRAP = "^"               # stepping on it sends the agent back to its start
     GRASS = ","              # fast ground: a move onto it carries on one more cell (see Grid.landing)
+    MUD = "~"                # heavy ground: entering it emits MIRED, which R can charge for
 
 
 # Board palette: drawn like a plan, black walls and hairline cell lines on white, so any agent
@@ -38,6 +39,7 @@ TILE_COLORS = {
     Tile.SWITCH: "#ffffff",
     Tile.TRAP: "#ffffff",
     Tile.GRASS: "#d6ecc9",
+    Tile.MUD: "#d8c7a8",
 }
 TILE_GLYPHS = {Tile.GOAL: ("⚑", "#000000"), Tile.CHECKPOINT: ("★", "#000000"), Tile.SWITCH: ("S", "#000000")}
 BOARD_BG = "#000000"          # cell lines and outer frame
