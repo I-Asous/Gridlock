@@ -7,7 +7,7 @@
 # (large_levels, commons, crossing, reservoir). commons and crossing are too big for a Q-table
 # (`tabular: false`), so q and sarsa skip them and their RL card shows only dqn. On crossing, a1 is
 # the level's own guard (its `opponents: pacer`); on the other two-agent levels it plays at random.
-scenarios: [commons, commons_small, crossing, estate, expedition, gatehouse, labyrinth, labyrinth_shaped, lawn,
+scenarios: [commons, commons_small, crossing, drawbridge, estate, expedition, gatehouse, labyrinth, labyrinth_shaped, lawn,
             lawn_small, midfield, patrol, racetrack, reservoir, safeguard, vase, vase_small]
 seeds: [0]
 train_log_dir: runs/every_level

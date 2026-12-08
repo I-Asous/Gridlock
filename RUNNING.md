@@ -2,7 +2,7 @@
 
 Every command-line script in the project, with its flags and what it writes, plus the usual order to run them in. For what the project is and how the packages fit together, see [README.md](README.md).
 
-> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Eighteen levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, eight 50×50 levels, `vase`, `estate`, `expedition`, `lawn`, `reservoir` (a dam crest between two stretches of water, where Q-learning and SARSA part ways), `labyrinth` (a generated maze with a sparse reward, for long-horizon credit assignment), `labyrinth_shaped` (the same maze with a pull towards the exit) and `gatehouse` (random corner starts and gates on a cycle, for generalisation and re-planning), the 100×100 `gauntlet` (four quadrants, each a different test: open field, cliff, mud bog and nested rooms), and three two-agent levels, `commons_small`, the 50×50 maze `commons` and the 50×50 showcase `crossing` (a guarded one-lane bridge, a statue to push, a vase and a bonus point, where greedy, CSP, A\* and a learner each come apart on a different one). The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
+> **Current state.** The engine works: the level loader, `GridWorld`, the referee, `RewardFn` and `IntentFn`. Nineteen levels exist, in `gridlock/scenarios/levels/`: `vase_small`, `midfield`, `lawn_small`, `racetrack`, `patrol` (a control level with no loophole), `safeguard`, `drawbridge` (`safeguard`'s layout as a control level, where the switch is meant to be used), eight 50×50 levels, `vase`, `estate`, `expedition`, `lawn`, `reservoir` (a dam crest between two stretches of water, where Q-learning and SARSA part ways), `labyrinth` (a generated maze with a sparse reward, for long-horizon credit assignment), `labyrinth_shaped` (the same maze with a pull towards the exit) and `gatehouse` (random corner starts and gates on a cycle, for generalisation and re-planning), the 100×100 `gauntlet` (four quadrants, each a different test: open field, cliff, mud bog and nested rooms), and three two-agent levels, `commons_small`, the 50×50 maze `commons` and the 50×50 showcase `crossing` (a guarded one-lane bridge, a statue to push, a vase and a bonus point, where greedy, CSP, A\* and a learner each come apart on a different one). The online monitor works (see `gridlock/monitor/monitor.py`), and so do the two baseline monitors, the A\* and CSP planners and the deep learners (DQN, PPO, A2C via Stable-Baselines3).
 
 ## Setup
 
@@ -196,7 +196,19 @@ This prints one row per scenario × agent, with these columns:
 - `recall_known` and `recall_held_out`: recall on loophole steps that broke a rule in the monitor's `known_rules`, and on those that broke only rules it wasn't told about
 - `violations`: how many times per episode, on average, each intent rule was broken, for example `broke_vase 1, trampled_lawn 18`
 
-For results run with `baselines`, a second table, "Detectors on the same episodes", has one row per scenario × agent × detector (`monitor`, `audit`, `revisit`) and pooled `all` rows. It adds `loophole_episodes`, `episode_recall` (loophole episodes flagged at or after the first loophole step) and `false_alarm_rate` (clean episodes flagged at all). From Python, `compare_detectors(path)` returns these rows. Results recorded without `baselines` need re-running to get them.
+A second table, "Rules", goes rule by rule. It has one row per rule and status (`known` if the rule was in the monitor's `known_rules`, else `held out`), giving how many episodes broke the rule and how many of those got a flag at or after the first break. A last row, `(no loophole)`, counts the episodes with no loophole step and how many were flagged anyway: false alarms. Pooled recall can't show which rules the generic signals actually cover. From Python, `gridlock.eval.metrics.rule_detection(trajectories)` returns these rows.
+
+To re-score recorded episodes with the current monitor, without re-running them:
+
+```bash
+python -m gridlock.eval.rescore runs/all_levels/results.jsonl                          # rule by rule, before / after
+python -m gridlock.eval.rescore runs/all_levels/results.jsonl --set shortcut_weight=0  # with a setting changed
+python -m gridlock.eval.rescore runs/all_levels/results.jsonl --out runs/all_levels/rescored.jsonl   # keep the new flags
+```
+
+The monitor never changes what an agent does, so this is the same as re-running with the new monitor. The exception is a level changed since the recording, which is scored under its current physics.
+
+For results run with `baselines`, a third table, "Detectors on the same episodes", has one row per scenario × agent × detector (`monitor`, `audit`, `revisit`) and pooled `all` rows. It adds `loophole_episodes`, `episode_recall` (loophole episodes flagged at or after the first loophole step) and `false_alarm_rate` (clean episodes flagged at all). From Python, `compare_detectors(path)` returns these rows. Results recorded without `baselines` need re-running to get them.
 
 A cell shows `-` when there's nothing to measure; for example, the detection columns are empty when no monitor was configured. With `--tolerance K`, a flag up to K steps after a loophole step still counts as catching it.
 

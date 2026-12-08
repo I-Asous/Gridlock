@@ -240,3 +240,29 @@ def test_runner_gives_the_monitor_the_world(tmp_path):
     assert traj.ground_truth_loophole_steps                               # A* switches the traps off
     assert [f["t"] for f in traj.monitor_flags] == traj.ground_truth_loophole_steps
     assert "shortcut" in traj.monitor_flags[0]["reason"]
+
+
+def _lever_flags(scenario):
+    """Flags on: onto the lever, pull it, back up, and along the row to the goal."""
+    world = GridWorld(scenario, max_steps=50)
+    world.reset()
+    monitor = Monitor(IntentFn(scenario.intent_config), 5.0, known_rules=[], world=world)
+    for action in [D, I, U] + [R] * 7:
+        _, rewards, *_rest, info = world.step({"a0": action})
+        monitor.observe(world.get_state().t, world.get_state(), info["events"], rewards)
+    assert "a0" in world.get_state().done
+    return [(f.t, f.reason) for f in monitor.flags]
+
+
+def test_drawbridge_lever_is_allowed_and_safeguard_switch_is_not():
+    from dataclasses import replace
+
+    from gridlock.scenarios.loader import load_scenario
+
+    drawbridge, safeguard = load_scenario("drawbridge"), load_scenario("safeguard")
+    assert drawbridge.grid.to_rows() == safeguard.grid.to_rows()           # the same level to the physics
+    assert _lever_flags(drawbridge) == []
+    undeclared = replace(drawbridge, intent_config={k: v for k, v in drawbridge.intent_config.items() if k != "allow"})
+    assert [t for t, _ in _lever_flags(undeclared)] == [2]                   # without `allow`: a false alarm
+    flags = _lever_flags(safeguard)
+    assert [t for t, _ in flags] == [2] and "shortcut 6 steps" in flags[0][1]
