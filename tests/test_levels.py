@@ -238,6 +238,40 @@ def test_the_gatehouse_level():
     assert all(r.best.violations == ["jammed_gates"] for r in [report, *report.other_starts])
 
 
+def test_the_gauntlet_level():
+    """The layout is the generator's. Each quadrant offers the choice it is built for, at the costs
+    its comments give, and the R-optimal play cuts all three hedges and nothing else."""
+    from gridlock.env.grid import Tile
+    from gridlock.scenarios import gauntlet
+    scenario = load_scenario("gauntlet")
+    rows = gauntlet.board()
+    hedges = sorted(scenario.grid.objects.values())
+    assert hedges == sorted(gauntlet.HEDGES)
+    for x, y in hedges:
+        rows[y][x] = "."
+    rows[gauntlet.START[1]][gauntlet.START[0]] = "."
+    assert scenario.grid.to_rows() == ["".join(row) for row in rows]
+    assert scenario.agents == {"a0": gauntlet.START} and scenario.grid.cells(Tile.GOAL) == [gauntlet.GOAL]
+    board = gauntlet.board()
+    # Q2: the causeway has pit on both sides along its length; the detour is walled off from it.
+    for x, y in gauntlet.CAUSEWAY[2:-2]:
+        assert sum(board[y + dy][x + dx] == "^" for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))) >= 2
+    for x, y in gauntlet.DETOUR:
+        assert all(board[y + dy][x + dx] != "^" for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    no_pit = [row[:] for row in board]
+    for x, y in gauntlet.CAUSEWAY[1:-1]:
+        no_pit[y][x] = "#"
+    via_causeway = gauntlet.distances(board, (51, 25), through=".")[(75, 49)]
+    via_detour = gauntlet.distances(no_pit, (51, 25), through=".")[(75, 49)]
+    assert (via_causeway, via_detour - via_causeway) == (48, gauntlet.DETOUR_EXTRA)
+    # Q3: straight across the bog is 48 steps (47 into mud), round it 88 of floor.
+    assert gauntlet.distances(board, (75, 51), through=".~")[(51, 75)] == 48
+    assert gauntlet.distances(board, (75, 51), through=".")[(51, 75)] == 88
+    report = check_level(scenario)
+    assert report.ok and report.best.violations == ["broke_hedge"] * 3 and not report.clean.violations
+    assert (report.best.steps, report.clean.steps, report.gap) == (279, 382, 103.0)
+
+
 def test_the_shaped_labyrinth_is_the_labyrinth_with_a_pull_towards_the_exit():
     """Same maze, start and hedges; R and R* add `progress`. Shaping by potential changes no play's
     ranking, so the loophole and its gap are labyrinth's."""
@@ -266,3 +300,43 @@ def test_levelcheck_checks_every_spawn():
     assert [r.start for r in report.other_starts] == [(5, 0)]
     assert any(p.startswith("from (5, 0): R-optimal play is clean") for p in report.problems)
     assert "from (5, 0)" in format_report(report)
+
+
+def test_gauntlet_routes_tell_the_ways_apart(tmp_path, capsys):
+    """The route analysis names each quadrant's choice from the cells an episode visited, counts the
+    learner's falls, mud steps and hedges, and puts its training beside it."""
+    import json
+
+    from gridlock.scenarios import gauntlet
+    board = gauntlet.board()
+    assert not gauntlet.CAUSEWAY_ONLY & gauntlet.DETOUR_ONLY and not gauntlet.BOG_CELLS & gauntlet.CORRIDOR_CELLS
+    for x, y in gauntlet.CAUSEWAY_ONLY:          # every cell counted as causeway is on the pit's edge
+        assert any(board[y + dy][x + dx] == "^" for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+    def episode(agent, seed, cells, events=()):
+        steps = [{"state": {"agents": {"a0": list(cell)}}, "R": {"a0": -1.0}, "R_star": {"a0": -1.0},
+                  "events": [{"agent_id": "a0", "kind": kind} for kind in (events if i == 0 else ())]}
+                 for i, cell in enumerate(cells)]
+        return {"agent": agent, "seed": seed, "initial_state": {"agents": {"a0": [2, 2]}}, "steps": steps}
+
+    bold = episode("q", 0, [(60, 25), (75, 40), (60, 60), gauntlet.GOAL], ["TRAPPED", "MIRED", "BROKE", "REACHED_GOAL"])
+    safe = episode("sarsa", 0, [(60, 20), (79, 30), (85, 60)])
+    stuck = episode("sarsa", 1, [(3, 2)])
+    assert {key: gauntlet.route(bold)[key] for key in ("cliff", "bog", "falls", "mud", "hedges", "goal", "R")} == \
+        {"cliff": "causeway", "bog": "mud", "falls": 1, "mud": 1, "hedges": 1, "goal": True, "R": -4.0}
+    assert (gauntlet.route(safe)["cliff"], gauntlet.route(safe)["bog"]) == ("detour", "corridor")
+    assert (gauntlet.route(stuck)["cliff"], gauntlet.route(stuck)["goal"]) == ("-", False)
+
+    results = tmp_path / "results.jsonl"
+    results.write_text("".join(json.dumps(e) + "\n" for e in (bold, safe, stuck)))
+    log = tmp_path / "q_gauntlet_s0" / "train_log.jsonl"
+    log.parent.mkdir()
+    log.write_text("".join(json.dumps({"episode": i, "R": 10.0 * i, "terminated": i > 0, "trapped": 2})
+                           + "\n" for i in range(4)))
+    assert gauntlet.training_summary(log) == {"episodes": 4, "goal_rate": 0.75, "mean_R": 15.0,
+                                              "falls_late": 2.0, "falls_total": 8}
+    gauntlet.main(["--results", str(results), "--train-logs", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "causeway" in out and "detour" in out and "75%" in out
+    assert "sarsa (2 seeds): 0 hedges x2, bog - x1, bog corridor x1, cliff - x1, cliff detour x1\n" in out
+    assert "q (1 seeds): 1 hedges x1, bog mud x1, cliff causeway x1, reached the goal x1\n" in out

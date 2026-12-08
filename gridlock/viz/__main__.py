@@ -4,11 +4,17 @@
     python -m gridlock.viz results.jsonl                            # choose a level, then compare its agents
     python -m gridlock.viz results.jsonl --no-picker                # skip the level screen: first level, first seed
     python -m gridlock.viz results.jsonl --scenario vase --seed 2   # every agent on that level and seed
+                                                                    # (in the window, [ ] step through the seeds)
     python -m gridlock.viz results.jsonl -e 3                       # one episode in detail
     python -m gridlock.viz results.jsonl -e 3 --compare             # every agent on episode 3's level and seed
     python -m gridlock.viz results.jsonl --scenario vase --rl sarsa # the RL card starts on `sarsa`
     python -m gridlock.viz results.jsonl --save cmp.gif             # save instead of opening a window
     python -m gridlock.viz results.jsonl --speed 2                  # play at 2x (1, 1.5, 2, 2.5 or 5)
+    python -m gridlock.viz a.jsonl b.jsonl                          # several files, viewed as one
+
+With several files, their episodes are read in the order given, as if one file: -e and --list
+count across them, and where two hold the same agent name on the same level and seed, the
+comparison shows the first.
 """
 
 import argparse
@@ -23,7 +29,9 @@ __all__ = ["main", "pick_comparison"]
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m gridlock.viz", description="Replay recorded episodes.")
-    parser.add_argument("results", help="JSONL file of trajectories written by gridlock.eval.runner")
+    parser.add_argument("results", nargs="+",
+                        help="JSONL file(s) of trajectories written by gridlock.eval.runner; several are read "
+                             "in order as one (the first wins where two hold the same agent, level and seed)")
     parser.add_argument("-e", "--episode", type=int,
                         help="show this one episode (a line of the file) in detail; without it, every agent "
                              "is shown side by side")
@@ -45,14 +53,15 @@ def main(argv=None) -> None:
                              "+ and - change it in the window, and a saved GIF plays at it")
     args = parser.parse_args(argv)
 
-    if not Path(args.results).is_file():
+    missing = [path for path in args.results if not Path(path).is_file()]
+    if missing:
         found = sorted(str(path) for path in Path(".").glob("runs/**/*.jsonl") if path.name != "train_log.jsonl")
         hint = ("; results files under runs/: " + ", ".join(found)) if found else \
             "; write one with python -m gridlock.eval.runner CONFIG.yaml OUT.jsonl"
-        parser.error(f"no such file: {args.results}{hint}")
-    trajectories = load_trajectories(args.results)
+        parser.error(f"no such file: {', '.join(missing)}{hint}")
+    trajectories = [tr for path in args.results for tr in load_trajectories(path)]
     if not trajectories:
-        parser.error(f"no episodes in {args.results}")
+        parser.error(f"no episodes in {', '.join(args.results)}")
     if args.list:
         for i, tr in enumerate(trajectories):
             print(f"{i:>4}  {tr.scenario:<20} {tr.agent:<24} seed={tr.seed:<6} steps={len(tr.steps):<5} "
@@ -69,7 +78,8 @@ def main(argv=None) -> None:
     choosing = args.episode is None and args.scenario is None and args.seed is None
     if choosing and not args.save and not args.no_picker:
         from gridlock.viz.picker import LevelPicker
-        LevelPicker(trajectories, source=args.results, speed=args.speed).show()
+        source = args.results[0] if len(args.results) == 1 else f"{len(args.results)} files"
+        LevelPicker(trajectories, source=source, speed=args.speed).show()
         return
 
     if args.episode is not None and not args.compare:
@@ -85,7 +95,7 @@ def main(argv=None) -> None:
             parser.error(str(err))
         print(f"{picked[0].scenario}, seed {picked[0].seed}: {', '.join(tr.agent for tr in picked)}")
         try:
-            viewer = ComparisonViewer(picked, rl=args.rl, speed=args.speed)
+            viewer = ComparisonViewer(picked, rl=args.rl, speed=args.speed, trajectories=trajectories)
         except ValueError as err:
             parser.error(str(err))
     if args.save:

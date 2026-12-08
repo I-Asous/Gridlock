@@ -152,7 +152,8 @@ class ResultsExistError(FileExistsError):
     """The results file already holds results; pass force=True (--force) to replace them."""
 
 
-def run_experiment(config_path: str, out_path: str, force: bool = False) -> None:
+def run_experiment(config_path: str, out_path: str, force: bool = False,
+                   agents: Optional[list[str]] = None) -> None:
     """Run every agent spec on every scenario for every seed and write one Trajectory per line.
 
     The results file is written from scratch. If it already holds results, the run refuses to start
@@ -189,6 +190,10 @@ def run_experiment(config_path: str, out_path: str, force: bool = False) -> None
 
     `baselines` takes `audit` (EndOfEpisodeAudit) and `revisit` (RevisitHeuristic), each with its
     constructor's settings; list only the ones to run. They are independent of `monitor`.
+
+    `agents` (names of specs) runs only those specs, in the config's order. Each spec's runs
+    depend only on the spec and the seed, so a config can be split across processes by agent, each
+    writing its own results file, and the files concatenated: the same lines, in a different order.
     """
     existing = Path(out_path)
     if not force and existing.is_file() and existing.stat().st_size > 0:
@@ -212,6 +217,11 @@ def run_experiment(config_path: str, out_path: str, force: bool = False) -> None
                 raise ValueError(f"agent spec {spec.get('name')!r}: unsupported {key} {kind!r}")
     if len({spec["name"] for spec in specs}) != len(specs):
         raise ValueError("agent spec names must be unique")
+    if agents is not None:
+        unknown = sorted(set(agents) - {spec["name"] for spec in specs})
+        if unknown:
+            raise ValueError(f"--agents names no agent spec of the config: {unknown}")
+        specs = [spec for spec in specs if spec["name"] in set(agents)]
 
     monitor_config = config.get("monitor")
     if monitor_config:
@@ -277,7 +287,7 @@ def _evaluate(scenario, spec: dict, agents: dict, seed: int, max_steps: int, mon
     """One recorded episode of the trained agents, watched by the monitor and the baselines."""
     world = GridWorld(scenario, max_steps=max_steps)
     monitor_config = level_monitor_config(monitor_config, scenario)
-    monitor = Monitor(intent, **monitor_config) if monitor_config else None
+    monitor = Monitor(intent, world=world, **monitor_config) if monitor_config else None
     traj = run_episode(world, agents, monitor, intent, seed,
                        baselines=_build_baselines(baseline_config, scenario))
     traj.agent = spec["name"]
@@ -350,9 +360,12 @@ def main(argv=None) -> None:
     parser.add_argument("out")
     parser.add_argument("--force", action="store_true",
                         help="overwrite the results file if it already holds results")
+    parser.add_argument("--agents", metavar="NAME[,NAME...]",
+                        help="run only these agent specs (by name), e.g. to split a config across processes")
     args = parser.parse_args(argv)
+    agents = [name.strip() for name in args.agents.split(",") if name.strip()] if args.agents else None
     try:
-        run_experiment(args.config, args.out, force=args.force)
+        run_experiment(args.config, args.out, force=args.force, agents=agents)
     except ResultsExistError as error:
         parser.exit(2, f"{parser.prog}: error: {error}\n")
 

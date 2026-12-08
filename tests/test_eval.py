@@ -112,7 +112,7 @@ class CheckpointIntent:
 
 
 class CheckpointMonitor:
-    def __init__(self, intent, divergence_threshold):
+    def __init__(self, intent, divergence_threshold, world=None):
         self.threshold = divergence_threshold
 
     def reset(self):
@@ -284,3 +284,21 @@ def test_runner_refuses_to_overwrite_results_unless_forced(tmp_path, capsys):
     assert results.read_text() == before
     runner.main([str(config), str(results), "--force"])
     assert len(load_trajectories(results)) == 1
+
+
+def test_runner_runs_only_the_named_agents(tmp_path):
+    """--agents splits a config by agent: the split runs, joined, hold the same lines as one run."""
+    config = tmp_path / "exp.yaml"
+    config.write_text("scenarios: [lawn_small]\nseeds: [0, 1]\nagents:\n"
+                      "  - {name: greedy, type: greedy}\n  - {name: walker, type: random}\n")
+    runner.main([str(config), str(tmp_path / "all.jsonl")])
+    runner.main([str(config), str(tmp_path / "walker.jsonl"), "--agents", "walker"])
+    runner.run_experiment(str(config), str(tmp_path / "greedy.jsonl"), agents=["greedy"])
+
+    def runs(*names):
+        return sorted((t.agent, t.seed, [s["actions"] for s in t.steps])
+                      for name in names for t in load_trajectories(tmp_path / f"{name}.jsonl"))
+    assert [agent for agent, *_ in runs("walker")] == ["walker", "walker"]
+    assert runs("greedy", "walker") == runs("all")
+    with pytest.raises(ValueError, match="nobody"):
+        runner.run_experiment(str(config), str(tmp_path / "x.jsonl"), agents=["nobody"])

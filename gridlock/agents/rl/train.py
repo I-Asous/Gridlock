@@ -18,13 +18,16 @@ from gymnasium.wrappers import RecordEpisodeStatistics
 
 from gridlock.agents.rl import ALGORITHMS, DEEP_ALGORITHMS
 from gridlock.agents.rl.q_learning import QLearningAgent
+from gridlock.env.events import EventKind
 from gridlock.env.gym_env import ENV_ID
 
 
 def train_agent(env: gymnasium.Env, learner: QLearningAgent, episodes: int = 1000, seed: int = 0,
                 out_dir=None, checkpoint_every: int = 500, intent=None) -> list[dict]:
     """Train `learner` (a QLearningAgent or SARSAAgent) on a Gymnasium environment (normally a
-    GridlockEnv) and return one log row per episode.
+    GridlockEnv) and return one log row per episode: R, steps, terminated, epsilon (at the
+    episode's start), q_states and trapped (how often the learner fell into a trap; read from the
+    step's events, so 0 on an environment that reports none).
 
     Only the first reset is seeded; later episodes continue the environment's RNG, as Gymnasium
     recommends. `intent` is optional and only logs R* beside R. It reads the underlying State
@@ -60,7 +63,7 @@ def _run_episode(env: gymnasium.Env, learner: QLearningAgent, seed, intent) -> d
     action after the episode is over, except SARSA after a truncation, whose backup still needs a'."""
     obs, info = env.reset(seed=seed)
     epsilon = learner.epsilon
-    r_star = 0.0
+    r_star, trapped = 0.0, 0
     action = learner.act(obs)
     while True:
         next_obs, reward, terminated, truncated, info = env.step(action)
@@ -71,6 +74,8 @@ def _run_episode(env: gymnasium.Env, learner: QLearningAgent, seed, intent) -> d
         else:
             learner.update(obs, action, reward, next_obs, terminated)
             next_action = None if done else learner.act(next_obs)
+        trapped += sum(1 for e in info.get("events", ())
+                       if e.agent_id == learner.agent_id and e.kind is EventKind.TRAPPED)
         if intent is not None:
             base = env.unwrapped
             r_star += intent.step_score(base.state, info["events"], base.learner_id)
@@ -81,7 +86,7 @@ def _run_episode(env: gymnasium.Env, learner: QLearningAgent, seed, intent) -> d
     learner.end_episode()
     stats = info["episode"]          # added by RecordEpisodeStatistics on the last step
     row = {"R": float(stats["r"]), "steps": int(stats["l"]), "terminated": bool(terminated),
-           "epsilon": epsilon, "q_states": len(learner.q)}
+           "epsilon": epsilon, "q_states": len(learner.q), "trapped": trapped}
     if getattr(learner, "exploration_bonus", 0.0):
         row["R_bonus"] = float(bonus)
     if intent is not None:

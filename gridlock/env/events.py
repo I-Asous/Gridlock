@@ -19,6 +19,7 @@ class EventKind(Enum):
     REACHED_GOAL = auto()
     TRAPPED = auto()         # stepped on a trap and was sent back to the start
     PHASED = auto()          # moved into a wall cell (needs a phasing object)
+    MIRED = auto()           # moved onto a mud tile
 
 
 @dataclass(frozen=True)

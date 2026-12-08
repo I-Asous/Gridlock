@@ -11,7 +11,7 @@ from matplotlib.widgets import Button, Slider
 from gridlock.viz import theme
 from gridlock.viz.compare import ComparisonDashboard, figure_size
 from gridlock.viz.panels import Dashboard
-from gridlock.viz.selection import comparison_slots
+from gridlock.viz.selection import comparison_slots, pick_comparison, seeds_of
 from gridlock.viz.theme import ACCENT, ACCENT_DARK, GRIDLINE, INK, MUTED, Layout, themed
 
 SPEEDS = (1.0, 1.5, 2.0, 2.5, 5.0)      # playback speeds the speed button and + / - step through
@@ -90,6 +90,8 @@ class ReplayViewer:
             hints.append("↑ ↓ rl agent")
         if hasattr(self.dash, "focus_on"):
             hints.append("click zoom")
+        if len(getattr(self, "seeds", ())) > 1:
+            hints.append("[ ] seed")
         if self.on_back is not None:
             hints.append("esc levels")
         hints = "  ·  ".join(hints)
@@ -237,11 +239,48 @@ class ComparisonViewer(ReplayViewer):
     """Several trajectories of the same level side by side, stepped together (see
     gridlock.viz.compare): one card each for A*, CSP and greedy, and one for the learners, whose
     ◀ ▶ buttons (or ↑ ↓) choose which learner it shows; `rl` names the first. Clicking a card
-    shows it large until the next click or esc. Same controls and save() as ReplayViewer."""
+    shows it large until the next click or esc. Same controls and save() as ReplayViewer.
+
+    With `trajectories` (the whole results file), [ and ] (or page up / page down) step through
+    every seed recorded for the level, wrapping round: each opens the same comparison on the next
+    seed in a new window, at the same frame, speed and learner, and closes this one."""
 
     def __init__(self, trajs, interval_ms: int = 300, on_back: Optional[Callable[[], None]] = None,
-                 rl: Optional[str] = None, speed: float = 1.0):
+                 rl: Optional[str] = None, speed: float = 1.0, trajectories=None):
         trajs = list(trajs)
+        self.trajectories = list(trajectories) if trajectories is not None else trajs
+        self.seeds = seeds_of(self.trajectories, trajs[0].scenario) if trajs else []
         cards = len(comparison_slots(trajs))
-        self._setup(lambda fig: ComparisonDashboard(trajs, fig, rl=rl), figure_size(cards), interval_ms, on_back,
-                    speed)
+        self._setup(lambda fig: ComparisonDashboard(trajs, fig, rl=rl, seeds=self.seeds), figure_size(cards),
+                    interval_ms, on_back, speed)
+
+    def step_seed(self, step: int) -> Optional["ComparisonViewer"]:
+        """Open the comparison on the seed `step` places on from this one (wrapping round), keep
+        the frame, speed and the learner on show, close this window and return the new viewer.
+        None when the level has only one seed."""
+        if len(self.seeds) < 2:
+            return None
+        here = self.dash.all_trajs[0]
+        seed = self.seeds[(self.seeds.index(here.seed) + step) % len(self.seeds)]
+        rl = next((self.dash.trajs[k].agent for k, (label, _) in enumerate(self.dash.slots) if label == "RL"), None)
+        picked = pick_comparison(self.trajectories, here.scenario, seed)
+        if rl not in {tr.agent for tr in picked}:
+            rl = None
+        self.timer.stop()
+        viewer = ComparisonViewer(picked, interval_ms=self.interval_ms, on_back=self.on_back, rl=rl,
+                                  speed=self.speed, trajectories=self.trajectories)
+        viewer.go(min(self.frame, viewer.last))
+        owner = getattr(self.on_back, "__self__", None)    # the level picker, which keeps its viewer
+        if owner is not None and hasattr(owner, "viewer"):
+            owner.viewer = viewer
+        viewer.fig.show(warn=False)                        # show the new window before closing this one
+        plt.close(self.fig)
+        return viewer
+
+    def _on_key(self, event) -> None:
+        if event.key in ("[", "pageup"):
+            self.step_seed(-1)
+        elif event.key in ("]", "pagedown"):
+            self.step_seed(1)
+        else:
+            super()._on_key(event)

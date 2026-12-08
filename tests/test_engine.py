@@ -540,6 +540,18 @@ def test_a_run_stops_short_of_an_agent_moving_onto_its_grass():
     assert positions(w) == {"a": (0, 0), "b": (1, 1)}   # both want (1, 0): both stay
 
 
+def test_mud_is_floor_that_emits_mired_and_r_can_charge_for_it():
+    w = world(["A~~G"], {"A": {"agent": "a"}}, reward={"step": -1, "goal": 10, "mired": -2})
+    _, rewards, _, _, info = w.step({"a": R})
+    assert positions(w)["a"] == (1, 0) and kinds(info["events"], "a") == [(EventKind.MOVED, None), (EventKind.MIRED, None)]
+    assert rewards["a"] == -3.0
+    _, rewards, _, _, info = w.step({"a": STAY})              # standing in mud isn't entering it
+    assert rewards["a"] == -1.0 and kinds(info["events"], "a") == []
+    w.step({"a": R})
+    _, rewards, _, _, info = w.step({"a": R})                 # out of the mud: an ordinary step
+    assert rewards["a"] == 9.0 and EventKind.MIRED not in [k for k, _ in kinds(info["events"], "a")]
+
+
 def test_cell_rules_count_the_grass_a_run_passes_over():
     intent = IntentFn({"forbid": [{"name": "lawn", "area": [[1, 0], [2, 0]], "penalty": -2}]})
     run = Event(1, "a", EventKind.MOVED, (2, 0), payload={"via": [1, 0]})

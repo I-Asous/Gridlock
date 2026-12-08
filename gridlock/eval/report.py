@@ -2,8 +2,9 @@
 
     python -m gridlock.eval.report results.jsonl      # print the per-scenario, per-agent table
 
-When the results were run with baselines, a second table puts the monitor and the baselines side
-by side on the same episodes.
+A second table, "Rules", says what the monitor caught rule by rule, known and held out, and how
+many episodes without a loophole it flagged (metrics.rule_detection). When the results were run
+with baselines, a third table puts the monitor and the baselines side by side on the same episodes.
 """
 
 import argparse
@@ -15,7 +16,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Mapping, Optional, Sequence, Union
 
-from gridlock.eval.metrics import detection_stats
+from gridlock.eval.metrics import detection_stats, rule_detection
 from gridlock.eval.runner import load_trajectories
 
 LogPaths = Union[str, PathLike, Sequence[Union[str, PathLike]], Mapping[str, Union[str, PathLike]]]
@@ -23,6 +24,7 @@ LogPaths = Union[str, PathLike, Sequence[Union[str, PathLike]], Mapping[str, Uni
 SUMMARY_COLUMNS = ("scenario", "agent", "episodes", "mean_R", "mean_R_star", "loophole_rate",
                    "mean_loophole_steps", "recall", "precision", "fpr", "mean_time_to_detect",
                    "recall_known", "recall_held_out", "violations")
+RULE_COLUMNS = ("rule", "status", "episodes", "flagged", "rate", "levels")
 DETECTOR_COLUMNS = ("scenario", "agent", "detector", "episodes", "loophole_episodes", "episode_recall",
                     "false_alarm_rate", "mean_time_to_detect", "recall", "precision", "fpr")
 
@@ -203,6 +205,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         help="steps a flag may lag a loophole step and still count as correct")
     args = parser.parse_args(argv)
     print(format_summary(summarize(args.results, tolerance=args.tolerance)))
+    rules = rule_detection(load_trajectories(args.results))
+    if rules:
+        print("\nRules (episodes that broke each one, and how many were flagged at or after the first break)")
+        print(format_summary(rules, RULE_COLUMNS))
     comparison = compare_detectors(args.results, tolerance=args.tolerance)
     if comparison:
         print("\nDetectors on the same episodes")

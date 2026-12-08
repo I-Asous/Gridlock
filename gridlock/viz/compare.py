@@ -49,12 +49,14 @@ class ComparisonDashboard(LevelSidebar):
     Layout: header and progress bar on top, agent cards with a wide R/R* chart under them, and
     the level description in a sidebar on the right."""
 
-    def __init__(self, trajs, fig, rl: str = None):
+    def __init__(self, trajs, fig, rl: str = None, seeds=None):
         """`trajs`: every episode to compare (one per agent). `rl`: the name of the learner the
-        RL card shows first (default: the first in `trajs`)."""
+        RL card shows first (default: the first in `trajs`). `seeds`: every seed recorded for the
+        level, for the header to say which of them this is (the viewer steps through them)."""
         if not trajs:
             raise ValueError("nothing to compare")
         self.all_trajs = list(trajs)
+        self.seeds = list(seeds) if seeds else []
         self.slots = comparison_slots(self.all_trajs)            # [(label, candidates)], one per card
         self.choice = [0] * len(self.slots)
         for k, (label, candidates) in enumerate(self.slots):
@@ -142,7 +144,10 @@ class ComparisonDashboard(LevelSidebar):
 
         tr = self.trajs[0]
         L.title(MARGIN - 0.03, 0.02, tr.scenario)
-        L.text(MARGIN, 0.66, f"seed {tr.seed}  /  " + "   /   ".join(
+        seed = f"seed {tr.seed}"
+        if len(self.seeds) > 1 and tr.seed in self.seeds:
+            seed += f" ({self.seeds.index(tr.seed) + 1} of {len(self.seeds)}, [ ] for the others)"
+        L.text(MARGIN, 0.66, f"{seed}  /  " + "   /   ".join(
             f"{label.lower()}: {', '.join(t.agent for t in candidates)}" for label, candidates in self.slots),
             fontsize=8, color=INK)
         self.frame_text = L.title(L.w - MARGIN + 0.02, 0.1, "", size=22, ha="right")
@@ -486,6 +491,7 @@ class ComparisonDashboard(LevelSidebar):
                     Line2D([], [], color=INK, ls="", marker="x", mew=1.2, label="violation")]
         ax.legend(handles=handles, ncol=len(handles), loc="lower right", bbox_to_anchor=(1, 1.0), fontsize=7.5,
                   handlelength=1.8, columnspacing=1.0, borderaxespad=0.2)
-        ax.set_xlabel("t", fontsize=8, labelpad=1)
+        ax.set_xlabel("step t", fontsize=8, labelpad=1)
+        ax.set_ylabel("cumulative reward", fontsize=8)
         theme.section_label(ax, "cumulative r (solid) and r* (dashed)", pad_pts=8, index=len(self.trajs) + 1)
         return curves, vline

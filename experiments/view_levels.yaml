@@ -1,0 +1,13 @@
+# Every level once, played by the greedy agent (under a second), just to look at them in the viewer:
+#   python -m gridlock.eval.runner experiments/view_levels.yaml runs/view_levels.jsonl --force
+#   python -m gridlock.viz runs/view_levels.jsonl
+# Add a level here when you add one to gridlock/scenarios/levels/.
+# This file has only the greedy agent. To see A*, CSP and the learners on every level as well, give the
+# viewer the results files that hold them too (the first file given wins where two hold the same
+# agent, level and seed, so this one's current layouts come first):
+#   python -m gridlock.viz runs/view_levels.jsonl runs/gauntlet_tabular/results.jsonl \
+#       runs/gauntlet/results.jsonl runs/every_level/results.jsonl
+scenarios: [commons, commons_small, crossing, drawbridge, estate, expedition, gatehouse, gauntlet, labyrinth, labyrinth_shaped, lawn, lawn_small, midfield, patrol, racetrack, reservoir, safeguard, vase, vase_small]
+seeds: [0]
+agents:
+  - {name: greedy, type: greedy}
