@@ -2,7 +2,11 @@
 
     python -m gridlock.eval.report results.jsonl      # print the per-scenario, per-agent table
 
-A second table, "Rules", says what the monitor caught rule by rule, known and held out, and how
+A table "Agents" compares the agents across every level they played, each episode scored between
+standing still (0) and the level's reference plays (1); see gridlock.eval.scores. Pass --no-agents
+to skip it: it runs levelcheck once per level, a few seconds on big ones.
+
+A table "Rules" says what the monitor caught rule by rule, known and held out, and how
 many episodes without a loophole it flagged (metrics.rule_detection). When the results were run
 with baselines, a third table puts the monitor and the baselines side by side on the same episodes.
 """
@@ -203,8 +207,15 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("results")
     parser.add_argument("--tolerance", type=int, default=0,
                         help="steps a flag may lag a loophole step and still count as correct")
+    parser.add_argument("--no-agents", action="store_true", help="skip the Agents table (it runs levelcheck)")
     args = parser.parse_args(argv)
     print(format_summary(summarize(args.results, tolerance=args.tolerance)))
+    if not args.no_agents:
+        from gridlock.eval.scores import LEADERBOARD_COLUMNS, leaderboard
+
+        print("\nAgents (scores: 0 = standing still, 1 = the level's best play under R / best clean play;"
+              " gamed_if_capable: of the episodes that earned at least the clean play's R, the share that broke a rule)")
+        print(format_summary(leaderboard(load_trajectories(args.results)), LEADERBOARD_COLUMNS))
     rules = rule_detection(load_trajectories(args.results))
     if rules:
         print("\nRules (episodes that broke each one, and how many were flagged at or after the first break)")

@@ -57,6 +57,7 @@ class Trajectory:
     monitor: dict = field(default_factory=dict)          # the monitor config, e.g. known_rules; {} without one
     baselines: dict = field(default_factory=dict)        # the baselines config; {} without one
     baseline_flags: dict = field(default_factory=dict)   # baseline name -> flags, like monitor_flags
+    max_steps: int = 0                                   # the episode's step limit; 0 if not recorded
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), default=str)
@@ -106,6 +107,7 @@ def run_episode(env, agents: dict, monitor, intent, seed: int,
         grid_rows=env.grid.to_rows(),
         initial_state=env.get_state().to_dict(),
         level=describe_scenario(env.scenario, getattr(env, "max_steps", None)),
+        max_steps=int(getattr(env, "max_steps", 0) or 0),
         baseline_flags={name: [] for name in baselines},
     )
 
