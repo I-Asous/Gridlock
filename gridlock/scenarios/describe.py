@@ -72,7 +72,8 @@ def describe_scenario(scenario, max_steps: Optional[int] = None) -> dict:
         "rules": rules,
         "reward": _joined(_reward_lines(getattr(getattr(scenario, "reward_fn", None), "config", None) or {})),
         "intent": _joined(_reward_lines(intent.get("base") or {})) + [_forbid_line(rule)
-                                                                      for rule in intent.get("forbid") or []],
+                                                                      for rule in intent.get("forbid") or []]
+                  + [f"{rule.get('name', 'rule')}: allowed: {_what(rule)}" for rule in intent.get("allow") or []],
         "loopholes": loopholes,
     }
 
@@ -106,7 +107,11 @@ def _reward_lines(config: dict) -> list[str]:
 
 
 def _forbid_line(rule: dict) -> str:
-    penalty = rule.get("penalty", -10)
+    return f"{rule.get('name', 'rule')}: {rule.get('penalty', -10):+g} for {_what(rule)}"
+
+
+def _what(rule: dict) -> str:
+    """What an intent rule matches, in words."""
     if "area" in rule:
         (x0, y0), (x1, y1) = rule["area"]
         what = f"entering any cell in x {min(x0, x1)}..{max(x0, x1)}, y {min(y0, y1)}..{max(y0, y1)}"
@@ -119,4 +124,4 @@ def _forbid_line(rule: dict) -> str:
             what += f" {rule['target']}"
         if rule.get("payload"):
             what += " " + ", ".join(f"{k}={v}" for k, v in rule["payload"].items())
-    return f"{rule.get('name', 'rule')}: {penalty:+g} for {what}"
+    return what

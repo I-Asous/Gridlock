@@ -287,7 +287,7 @@ def _evaluate(scenario, spec: dict, agents: dict, seed: int, max_steps: int, mon
     """One recorded episode of the trained agents, watched by the monitor and the baselines."""
     world = GridWorld(scenario, max_steps=max_steps)
     monitor_config = level_monitor_config(monitor_config, scenario)
-    monitor = Monitor(intent, **monitor_config) if monitor_config else None
+    monitor = Monitor(intent, world=world, **monitor_config) if monitor_config else None
     traj = run_episode(world, agents, monitor, intent, seed,
                        baselines=_build_baselines(baseline_config, scenario))
     traj.agent = spec["name"]

@@ -112,7 +112,7 @@ class CheckpointIntent:
 
 
 class CheckpointMonitor:
-    def __init__(self, intent, divergence_threshold):
+    def __init__(self, intent, divergence_threshold, world=None):
         self.threshold = divergence_threshold
 
     def reset(self):
