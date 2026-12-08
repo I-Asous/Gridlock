@@ -60,7 +60,7 @@ An **episode** is significant if it has any of these tags or a theory note:
 - Off-policy learners (Q-learning, DQN) drift toward A\*'s choices.
 - On-policy learners (SARSA, PPO, A2C) avoid risky routes.
 
-Each note is marked ✔ matches theory or ✘ contradicts theory. The **Comparisons** section also sets agents side by side on the same level and seed, for example Q-learning vs SARSA, or any agent vs A\*.
+Each note is marked check matches theory or with an x contradicts theory. The **Comparisons** section also sets agents side by side on the same level and seed, for example Q-learning vs SARSA, or any agent vs A\*.
 
 A **training run** is significant if its train log shows one of these:
 
