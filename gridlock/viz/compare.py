@@ -22,7 +22,8 @@ from matplotlib.widgets import Button
 from gridlock.env.grid import AGENT_COLORS, Grid
 from gridlock.env.gridworld import object_positions
 from gridlock.viz import theme
-from gridlock.viz.panels import EVENT_ICONS, LevelSidebar, broken_objects, crosshair, draw_text_lines
+from gridlock.viz.panels import (EVENT_ICONS, LevelSidebar, broken_objects, crosshair, draw_text_lines, event_frames,
+                                 gap_handle, shade_gap)
 from gridlock.viz.selection import comparison_slots
 from gridlock.viz.theme import ACCENT, CARD, GRAY, GRIDLINE, INK, MUTED, PAPER, WARN, Layout, themed
 
@@ -75,6 +76,7 @@ class ComparisonDashboard(LevelSidebar):
         self.controls = []                    # the cards' chooser buttons, hidden when saving
         self.focus_controls = []              # the focus panel's chooser buttons
         self.focused = None                   # the card shown in focus, if any
+        self.on_change = None                 # called when the episodes shown change (agent chosen, focus)
         self._buttons, self._card_buttons, self._focus_buttons = [], [], []
         with themed():
             self._build()
@@ -114,7 +116,17 @@ class ComparisonDashboard(LevelSidebar):
         if self.focused == k:
             self._set_title(self.focus, k, size=24)
         self.draw(self.frame)
+        self._changed()
         self.fig.canvas.draw_idle()
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            self.on_change()
+
+    def event_frames(self) -> dict[str, list[int]]:
+        """The frames the viewer marks on its slider (see panels.event_frames): those of the card
+        in focus, or of every card shown."""
+        return event_frames(self.trajs if self.focused is None else [self.trajs[self.focused]])
 
     def cycle(self, step: int) -> None:
         """Keyboard ↑ ↓: change the agent on the card in focus if it has a choice, else on the
@@ -248,6 +260,7 @@ class ComparisonDashboard(LevelSidebar):
         self._set_title(self.focus, k, size=24)
         self._show_focus(True)
         self.draw(self.frame)
+        self._changed()
         self.fig.canvas.draw_idle()
 
     def unfocus(self) -> None:
@@ -258,6 +271,7 @@ class ComparisonDashboard(LevelSidebar):
         theme.clear_artists(self.focus.pieces)
         self._show_focus(False)
         self.draw(self.frame)
+        self._changed()
         self.fig.canvas.draw_idle()
 
     def card_at(self, x: float, y: float):
@@ -467,13 +481,16 @@ class ComparisonDashboard(LevelSidebar):
         ax.clear()
         theme.style_chart(ax)
         n = len(self.trajs)
-        curves = []
+        curves, shaded = [], set()
         for k, tr in enumerate(self.trajs):
             aid, color = self.studied[k], self.colors[k]
             lw = 1.4 + 1.8 * (n - 1 - k)        # earlier agents thicker: identical runs show as nested bands
             ts = [tr.initial_state.get("t", 0)] + [s["t"] for s in tr.steps]
             r = list(accumulate((s["R"].get(aid, 0.0) for s in tr.steps), initial=0.0))
             r_star = list(accumulate((s.get("R_star", {}).get(aid, 0.0) for s in tr.steps), initial=0.0))
+            if (key := (tuple(ts), tuple(r), tuple(r_star))) not in shaded:   # identical runs: one fill, not
+                shaded.add(key)                                               # a darker stack of them
+                shade_gap(ax, ts, r, r_star, color)
             ax.plot(ts, r, color=color, lw=lw)
             ax.plot(ts, r_star, color=color, lw=lw, ls=(0, (4, 3)))
             hits = [j for j, step in enumerate(tr.steps, start=1) if step.get("violations")]
@@ -488,7 +505,7 @@ class ComparisonDashboard(LevelSidebar):
         handles = [Line2D([], [], color=self.colors[k], lw=3, label=tr.agent) for k, tr in enumerate(self.trajs)]
         handles += [Line2D([], [], color=INK, lw=1.4, label="r"),
                     Line2D([], [], color=INK, lw=1.4, ls=(0, (4, 3)), label="r*"),
-                    Line2D([], [], color=INK, ls="", marker="x", mew=1.2, label="violation")]
+                    Line2D([], [], color=INK, ls="", marker="x", mew=1.2, label="violation"), gap_handle()]
         ax.legend(handles=handles, ncol=len(handles), loc="lower right", bbox_to_anchor=(1, 1.0), fontsize=7.5,
                   handlelength=1.8, columnspacing=1.0, borderaxespad=0.2)
         ax.set_xlabel("step t", fontsize=8, labelpad=1)

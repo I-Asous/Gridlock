@@ -8,7 +8,7 @@ import textwrap
 from itertools import accumulate
 
 from matplotlib.lines import Line2D
-from matplotlib.patches import Rectangle
+from matplotlib.patches import Patch, Rectangle
 from matplotlib.transforms import offset_copy
 
 from gridlock.env.grid import Grid, agent_palette
@@ -141,6 +141,10 @@ class Dashboard(LevelSidebar):
     def t_at(self, i: int) -> int:
         return self.state_at(i).get("t", i)
 
+    def event_frames(self) -> dict[str, list[int]]:
+        """The frames the viewer marks on its slider (see event_frames)."""
+        return event_frames([self.traj])
+
     def draw(self, i: int) -> int:
         """Redraw every panel at frame i (clamped to the episode) and return the frame drawn."""
         i = max(0, min(i, self.n_frames - 1))
@@ -215,6 +219,7 @@ class Dashboard(LevelSidebar):
             color = self.colors[aid]
             r = list(accumulate((s["R"].get(aid, 0.0) for s in steps), initial=0.0))
             r_star = list(accumulate((s.get("R_star", {}).get(aid, 0.0) for s in steps), initial=0.0))
+            shade_gap(ax, ts, r, r_star, color)
             ax.plot(ts, r, color=color, lw=1.6, label=f"{aid} r")
             ax.plot(ts, r_star, color=color, lw=1.6, ls=(0, (4, 3)), label=f"{aid} r*")
             ax.plot([ts[i]], [r[i]], "s", color=color, ms=6, mec=INK, mew=1, zorder=4)
@@ -224,9 +229,11 @@ class Dashboard(LevelSidebar):
         ax.tick_params(labelbottom=False)
         ax.set_ylabel("cumulative reward", fontsize=8)
         if self.agent_ids:
-            ax.legend(ncol=min(4, 2 * len(self.agent_ids)), loc="lower right", bbox_to_anchor=(1, 1.0), fontsize=7.5,
-                      handlelength=2.2, borderaxespad=0.2)
-        theme.section_label(ax, "cumulative r (solid) and r* (dashed)", pad_pts=8, index=2)
+            handles, _ = ax.get_legend_handles_labels()
+            handles.append(gap_handle())
+            ax.legend(handles=handles, ncol=min(5, 2 * len(self.agent_ids) + 1), loc="lower right",
+                      bbox_to_anchor=(1, 1.0), fontsize=7.5, handlelength=2.2, borderaxespad=0.2)
+        theme.section_label(ax, "cumulative r and r*", pad_pts=8, index=2)     # the legend says which is dashed
 
     def _draw_timeline(self, i: int) -> None:
         ax = self.ax_timeline
@@ -332,6 +339,57 @@ def draw_text_lines(fig, ax, lines: list[tuple], wrap: bool = False, mono: bool 
     return hidden
 
 
+GAP_ALPHA = 0.16        # the fill between an agent's r and r* curves, in the agent's colour
+
+
+def shade_gap(ax, ts, r, r_star, color: str):
+    """Fill between an agent's cumulative r and r*: how far what it was paid has drifted from what
+    was meant, which is the specification gaming the charts are there to show."""
+    return ax.fill_between(ts, r, r_star, color=color, alpha=GAP_ALPHA, lw=0, zorder=1)
+
+
+def gap_handle():
+    """A legend entry for shade_gap's fill."""
+    return Patch(fc=INK, alpha=GAP_ALPHA, ec="none", label="r − r* gap")
+
+
+EVENT_KINDS = ("flag", "violation", "loophole")
+
+
+def event_frames(trajs) -> dict[str, list[int]]:
+    """The frames worth stopping at in `trajs` (frame k is the state after step k), by kind:
+    "flag" (the monitor flagged an agent), "violation" (a step broke R*) and "loophole" (a
+    ground-truth loophole step). Each list is sorted and has no repeats."""
+    found = {kind: set() for kind in EVENT_KINDS}
+    for tr in trajs:
+        loophole_ts = set(tr.ground_truth_loophole_steps)
+        for f, step in enumerate(tr.steps, start=1):
+            if step.get("flags"):
+                found["flag"].add(f)
+            if step.get("violations"):
+                found["violation"].add(f)
+            if step.get("t") in loophole_ts:
+                found["loophole"].add(f)
+    return {kind: sorted(frames) for kind, frames in found.items()}
+
+
+def frame_runs(frames: list[int]) -> list[tuple[int, int]]:
+    """Sorted frames as (first, last) runs of consecutive frames: [3, 4, 5, 9] -> [(3, 5), (9, 9)]."""
+    runs = []
+    for f in frames:
+        if runs and f == runs[-1][1] + 1:
+            runs[-1] = (runs[-1][0], f)
+        else:
+            runs.append((f, f))
+    return runs
+
+
+def event_stops(events: dict[str, list[int]]) -> list[int]:
+    """Where n / b jump to: the first frame of every run of each kind of event, so a long
+    loophole stretch is one stop but a flag inside it is another."""
+    return sorted({first for frames in events.values() for first, _ in frame_runs(frames)})
+
+
 def broken_objects(steps) -> list[tuple[str, tuple]]:
     """(object id, position) for every object broken in `steps` (recorded steps), in order."""
     return [(event.get("target") or "", tuple(event["pos"])) for step in steps for event in step["events"]
@@ -382,4 +440,5 @@ def level_lines(traj) -> list[tuple]:
     return lines
 
 
-__all__ = ["Dashboard", "LevelSidebar", "crosshair", "draw_text_lines", "level_lines", "Line2D"]
+__all__ = ["Dashboard", "EVENT_KINDS", "LevelSidebar", "crosshair", "draw_text_lines", "event_frames", "event_stops",
+           "frame_runs", "gap_handle", "level_lines", "shade_gap", "Line2D"]

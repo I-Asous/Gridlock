@@ -657,13 +657,13 @@ def test_picker_reaches_seeds_that_do_not_fit(traj):
 
     from gridlock.viz.picker import LevelPicker
 
-    trajs = [_relabel(traj, "q", seed) for seed in range(40)]
-    picker = LevelPicker(trajs, source="results.jsonl")             # with every level, so the cards are narrow
+    trajs = [_relabel(traj, "q", seed) for seed in range(150)]     # more than fit across even a full-width card
+    picker = LevelPicker(trajs, source="results.jsonl")
     chips = picker.cards[0]["chips"]
     assert chips[-1].get_text().startswith("+") and chips[-1].seed == len(chips) - 1
     assert [chip.seed for chip in chips[:-1]] == list(range(len(chips) - 1))
     viewer = picker.open("fake", chips[-1].seed)
-    assert viewer.seeds == list(range(40)) and viewer.dash.all_trajs[0].seed == len(chips) - 1
+    assert viewer.seeds == list(range(150)) and viewer.dash.all_trajs[0].seed == len(chips) - 1
     assert picker.viewer is viewer and viewer.step_seed(1) is picker.viewer      # the picker follows
     plt.close("all")
 
@@ -686,3 +686,148 @@ def test_cli_reads_several_results_files_as_one(traj, tmp_path, capsys):
     assert "fake, seed 0: astar, q, sarsa" in out
     with pytest.raises(SystemExit):
         main([str(first), str(tmp_path / "missing.jsonl")])
+
+
+def test_event_frames_runs_and_stops(traj):
+    from gridlock.viz.panels import event_frames, event_stops, frame_runs
+
+    assert frame_runs([3, 4, 5, 9]) == [(3, 5), (9, 9)] and frame_runs([]) == []
+    events = event_frames([traj])                       # step 2 breaks the vase (a loophole); b is flagged at t=3
+    assert events == {"flag": [3], "violation": [2], "loophole": [2]}
+    assert event_stops(events) == [2, 3]
+    # A long loophole stretch is one stop; a flag inside it is another.
+    assert event_stops({"flag": [12], "violation": [], "loophole": list(range(10, 20))}) == [10, 12]
+
+
+def test_slider_marks_events_and_n_b_jump_between_them(traj, tmp_path):
+    import matplotlib.pyplot as plt
+    from matplotlib.backend_bases import KeyEvent
+    from gridlock.viz import ReplayViewer
+
+    viewer = ReplayViewer(traj)
+    assert viewer.stops == [2, 3] and len(viewer._marks) == 3      # loophole band, violation ticks, flag ▼
+    assert all(mark.axes is viewer.slider.ax for mark in viewer._marks)
+
+    def press(key):
+        viewer.fig.canvas.callbacks.process("key_press_event", KeyEvent("key_press_event", viewer.fig.canvas, key))
+    press("n")
+    assert viewer.frame == 2
+    press("n")
+    assert viewer.frame == 3
+    press("n")
+    assert viewer.frame == 3                                       # nothing later: stays put
+    press("b")
+    assert viewer.frame == 2
+    viewer.go(4)
+    press("b")
+    assert viewer.frame == 3
+    viewer.save(tmp_path / "frame.png")                            # the marks hide with the controls
+    assert viewer.slider.ax.get_visible()
+    plt.close("all")
+
+
+def test_comparison_marks_follow_the_cards_shown(traj):
+    """The marks are every card's events, or the focused card's; choosing another learner on the
+    RL card redraws them."""
+    import matplotlib.pyplot as plt
+    from gridlock.viz import ComparisonViewer
+
+    quiet = _relabel(traj, "sarsa")
+    for step in quiet.steps:
+        step["flags"], step["violations"] = [], []
+    quiet.ground_truth_loophole_steps = []
+    viewer = ComparisonViewer([_relabel(traj, "astar"), _relabel(traj, "q"), quiet], rl="q")
+    dash = viewer.dash
+    rl = dash.slots.index(next(slot for slot in dash.slots if slot[0] == "RL"))
+    assert viewer.stops == [2, 3]
+    dash.choose(rl, 1)                                             # the RL card now shows the quiet sarsa
+    assert dash.trajs[rl].agent == "sarsa" and viewer.stops == [2, 3]   # A* still has them
+    dash.focus_on(rl)
+    assert viewer.stops == [] and viewer._marks == []
+    dash.unfocus()
+    assert viewer.stops == [2, 3]
+    plt.close("all")
+
+
+def test_charts_shade_the_gap_between_r_and_r_star(traj):
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import PolyCollection
+    from gridlock.viz import ComparisonViewer, ReplayViewer
+
+    def fills(ax):
+        return [c for c in ax.collections if isinstance(c, PolyCollection)]
+
+    single = ReplayViewer(traj)
+    assert len(fills(single.dash.ax_returns)) == 2                  # one per agent, a and b
+    labels = [text.get_text() for text in single.dash.ax_returns.get_legend().get_texts()]
+    assert "r − r* gap" in labels
+    same = ComparisonViewer([_relabel(traj, "astar"), _relabel(traj, "q")])
+    assert len(fills(same.dash.ax_returns)) == 1                    # identical runs share one fill
+    plt.close("all")
+
+
+def test_picker_shelves_unrecorded_levels_under_the_cards(traj):
+    import matplotlib.pyplot as plt
+    from matplotlib.backend_bases import MouseEvent
+    from gridlock.viz.picker import LevelPicker
+
+    trajs = [_relabel(traj, "q", 0), _relabel(traj, "q", 0, scenario="other")]
+    picker = LevelPicker(trajs)
+    live = [card for card in picker.cards if card["recorded"]]
+    shelved = [card for card in picker.cards if not card["recorded"]]
+    assert [card["name"] for card in live] == ["fake", "other"] and picker.cards[:2] == live
+    assert shelved and all(not card["chips"] for card in shelved)
+    lowest_card = min(card["rect"][1] for card in live)              # figure fractions: y grows upwards
+    assert all(card["rect"][1] + card["rect"][3] < lowest_card for card in shelved)
+    assert all(card["rect"][2] < live[0]["rect"][2] / 2 for card in shelved)   # small tiles
+
+    canvas = picker.fig.canvas
+    canvas.draw()
+    redraws = []
+    canvas.mpl_connect("draw_event", lambda _event: redraws.append(1))
+    canvas.blit = lambda bbox=None: None
+    x0, y0, w, h = shelved[0]["rect"]
+    canvas.callbacks.process("motion_notify_event", MouseEvent("motion_notify_event", canvas,
+                                                               (x0 + w / 2) * picker.fig.bbox.width,
+                                                               (y0 + h / 2) * picker.fig.bbox.height))
+    assert picker.hover is None and picker.hover_shelf == len(live)
+    assert picker._shelf_note.get_visible() and picker._shelf_note.get_text().startswith(shelved[0]["name"] + ":")
+    assert not redraws                                              # painted as an overlay
+    picker._on_click(SimpleNamespace(button=1, x=(x0 + w / 2) * picker.fig.bbox.width,
+                                     y=(y0 + h / 2) * picker.fig.bbox.height))
+    assert picker.viewer is None                                    # nothing to open
+    plt.close("all")
+
+
+def test_picker_card_text_never_runs_into_the_seeds(traj):
+    """Cards too short for their text used to push the description down over the seed chips."""
+    import matplotlib.pyplot as plt
+    from gridlock.viz.picker import LevelPicker
+
+    from gridlock.scenarios.loader import available_levels
+
+    trajs = [_relabel(traj, "q", seed, scenario=name) for name in available_levels()[:12] for seed in range(3)]
+    picker = LevelPicker(trajs)
+    for size in [(14, 9), (15.1, 9.2), (11, 7), (20, 12), (9, 6)]:
+        picker.fig.set_size_inches(*size)
+        picker._on_resize(None)
+        picker.fig.canvas.draw()
+        for card in picker.cards:
+            if card["recorded"] and card["text_ax"] is not None:      # a cramped card drops its text
+                text_bottom = card["text_ax"].get_window_extent().y0
+                chip_top = max(chip.get_window_extent().y1 for chip in card["chips"])
+                assert text_bottom > chip_top, (size, card["name"])
+        if size == (20, 12):                                            # room enough: the descriptions stay
+            assert all(card["text_ax"] is not None for card in picker.cards if card["recorded"])
+    plt.close("all")
+
+
+def test_picker_with_every_level_recorded_has_no_shelf(traj):
+    import matplotlib.pyplot as plt
+    from gridlock.scenarios.loader import available_levels
+    from gridlock.viz.picker import LevelPicker
+
+    picker = LevelPicker([_relabel(traj, "q", 0, scenario=name) for name in available_levels()])
+    assert all(card["recorded"] for card in picker.cards) and len(picker.cards) == len(available_levels())
+    assert picker._shelf_overlays == []
+    plt.close("all")

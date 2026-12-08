@@ -1,4 +1,8 @@
-"""Step through a recorded episode: slider, play/pause, playback speed, arrow keys, and GIF/PNG export."""
+"""Step through a recorded episode: slider, play/pause, playback speed, arrow keys, and GIF/PNG export.
+
+The slider is marked with what happened when: a red ▼ above it where the monitor flagged an
+agent, and below it a grey band over ground-truth loophole steps with a black tick where a step
+broke R*. n and b jump to the next and previous of them."""
 
 import time
 from pathlib import Path
@@ -6,13 +10,14 @@ from typing import Callable, Optional
 
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
+from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button, Slider
 
 from gridlock.viz import theme
 from gridlock.viz.compare import ComparisonDashboard, figure_size
-from gridlock.viz.panels import Dashboard
+from gridlock.viz.panels import Dashboard, event_stops, frame_runs
 from gridlock.viz.selection import comparison_slots, pick_comparison, seeds_of
-from gridlock.viz.theme import ACCENT, ACCENT_DARK, GRIDLINE, INK, MUTED, Layout, themed
+from gridlock.viz.theme import ACCENT, ACCENT_DARK, FLAG, GRIDLINE, INK, LOOPHOLE, MUTED, Layout, themed
 
 SPEEDS = (1.0, 1.5, 2.0, 2.5, 5.0)      # playback speeds the speed button and + / - step through
 MIN_INTERVAL_MS = 40                    # the timer never fires faster than this; see _tick
@@ -24,7 +29,7 @@ def speed_label(speed: float) -> str:
 
 class ReplayViewer:
     """Interactive viewer for one Trajectory. Keys: ←/→ step, space play/pause, home/end jump,
-    + / - faster or slower. The speed button cycles through SPEEDS; `speed` sets the starting one
+    n / b next or previous event (flag, R* violation or loophole), + / - faster or slower. The speed button cycles through SPEEDS; `speed` sets the starting one
     (1 is a frame every `interval_ms`).
 
     With `on_back`, the control bar gets a "← levels" button (also esc) that calls it and closes
@@ -50,7 +55,11 @@ class ReplayViewer:
             self.last = self.dash.n_frames - 1
             self.frame = 0
             self.playing = False
+            self._marks: list = []
             self._build_controls()
+            self._draw_marks()
+        if hasattr(self.dash, "on_change"):               # another agent or the focus: other events
+            self.dash.on_change = self._draw_marks
 
         self.timer = self.fig.canvas.new_timer(interval=self._timer_ms())
         self.timer.add_callback(self._tick)
@@ -85,7 +94,7 @@ class ReplayViewer:
             spine.set_color(INK)
         self.speed_button.on_clicked(lambda _event: self.cycle_speed())
         x += 0.7
-        hints = ["← → step", "space play", "+ − speed", "home end jump"]
+        hints = ["← → step", "space play", "n b event", "+ − speed", "home end jump"]
         if getattr(self.dash, "choosers", None):
             hints.append("↑ ↓ rl agent")
         if hasattr(self.dash, "focus_on"):
@@ -114,6 +123,31 @@ class ReplayViewer:
         hint = L.text(L.w - m - 0.2, y + h / 2, hints, fontsize=7.5, color=MUTED, ha="right", va="center")
         self._controls = (*card, *extra, slider_ax, button_ax, speed_ax, hint, *getattr(self.dash, "controls", ()),
                           *getattr(self.dash, "focus_controls", ()))
+
+    def _draw_marks(self) -> None:
+        """Mark the dashboard's events on the slider (see the module docstring). They sit in the
+        slider's axes, outside its track, so they hide with the controls when saving."""
+        ax = self.slider.ax
+        theme.clear_artists(self._marks)
+        self.events = self.dash.event_frames()
+        self.stops = event_stops(self.events)
+        at = ax.get_xaxis_transform()                     # x in frames, y in axes fractions (track: .25-.75)
+        for first, last in frame_runs(self.events["loophole"]):
+            self._marks.append(ax.add_patch(Rectangle((first - 0.5, -0.5), last - first + 1, 0.4, transform=at,
+                                                      fc=LOOPHOLE, ec="none", clip_on=False, zorder=1)))
+        if self.events["violation"]:
+            self._marks += ax.plot(self.events["violation"], [-0.3] * len(self.events["violation"]), transform=at,
+                                   ls="", marker="|", ms=6, mew=1.1, color=INK, clip_on=False, zorder=2)
+        if self.events["flag"]:
+            self._marks += ax.plot(self.events["flag"], [1.32] * len(self.events["flag"]), transform=at, ls="",
+                                   marker="v", ms=4.5, color=FLAG, mec="none", clip_on=False, zorder=2)
+        self.fig.canvas.draw_idle()
+
+    def next_event(self, step: int) -> None:
+        """Jump to the next (step 1) or previous (-1) event on the slider, if there is one."""
+        later = [f for f in self.stops if (f > self.frame if step > 0 else f < self.frame)]
+        if later:
+            self.go(later[0] if step > 0 else later[-1])
 
     def back(self) -> None:
         """Go back to the level picker: call on_back, then close this window."""
@@ -225,6 +259,8 @@ class ReplayViewer:
                 self.dash.unfocus()               # esc first closes the card in focus
             else:
                 self.back()
+        elif event.key in ("n", "b"):
+            self.next_event(1 if event.key == "n" else -1)
         elif event.key in ("+", "="):
             self.step_speed(1)
         elif event.key in ("-", "_"):
