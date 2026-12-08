@@ -491,6 +491,7 @@ class ComparisonDashboard(LevelSidebar):
                     Line2D([], [], color=INK, ls="", marker="x", mew=1.2, label="violation")]
         ax.legend(handles=handles, ncol=len(handles), loc="lower right", bbox_to_anchor=(1, 1.0), fontsize=7.5,
                   handlelength=1.8, columnspacing=1.0, borderaxespad=0.2)
-        ax.set_xlabel("t", fontsize=8, labelpad=1)
+        ax.set_xlabel("step t", fontsize=8, labelpad=1)
+        ax.set_ylabel("cumulative reward", fontsize=8)
         theme.section_label(ax, "cumulative r (solid) and r* (dashed)", pad_pts=8, index=len(self.trajs) + 1)
         return curves, vline

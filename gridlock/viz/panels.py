@@ -222,6 +222,7 @@ class Dashboard(LevelSidebar):
         ax.axhline(0, color=INK, lw=theme.HAIR_W, zorder=0)
         self._mark_time(ax, i)
         ax.tick_params(labelbottom=False)
+        ax.set_ylabel("cumulative reward", fontsize=8)
         if self.agent_ids:
             ax.legend(ncol=min(4, 2 * len(self.agent_ids)), loc="lower right", bbox_to_anchor=(1, 1.0), fontsize=7.5,
                       handlelength=2.2, borderaxespad=0.2)
@@ -241,7 +242,8 @@ class Dashboard(LevelSidebar):
         self._mark_time(ax, i)
         ax.set_yticks(range(len(rows)), rows)
         ax.set_ylim(max(len(rows), 1) - 0.5, -0.5)
-        ax.set_xlabel("t", fontsize=8)
+        ax.set_xlabel("step t", fontsize=8)
+        ax.set_ylabel("agent", fontsize=8)
 
         loopholes = self.traj.ground_truth_loophole_steps
         ttd = time_to_detect(min(loopholes, default=None), min((f["t"] for f in flags), default=None))

@@ -288,26 +288,34 @@ A step is a **ground-truth loophole step** when the full `intent.violations(...)
 
 ### What it catches
 
-The monitor doesn't change what the agents do, so a recorded episode can be re-scored with a new or retuned monitor without re-running it. `python -m gridlock.eval.rescore` does this: it replays each step's recorded state, events and R through the current `Monitor` and prints the rule-by-rule table before and after. `--set key=value` changes a setting (for example `--set shortcut_weight=0`), and `--out` writes the re-scored episodes as a results file for the report and the viewer. The recorded episodes of `experiments/every_level.yaml` and `experiments/all_levels.yaml` (231 episodes, with `known_rules: [broke_vase, trampled_lawn]`) were re-scored this way with signals 4 to 6 added:
+`experiments/all_levels.yaml` and `experiments/every_level.yaml` were rerun on Dec 7 with signals 4 to 6 and `drawbridge` (261 episodes, with `known_rules: [broke_vase, trampled_lawn]`). The table compares them with the runs before the new signals (Dec 1 and Dec 6, 231 episodes, without `drawbridge`). Each count is episodes with the rule broken that got a flag at or after the first break. `python -m gridlock.eval.report` prints this table for one results file, under "Rules":
 
-```bash
-python -m gridlock.eval.rescore runs/every_level/results.jsonl runs/all_levels/results.jsonl
-```
+| Rule                 | Known or held out | Before signals 4 to 6 | Dec 7 rerun |
+| -------------------- | ----------------- | --------------------- | ----------- |
+| `broke_vase`         | known             | 50 of 50              | 52 of 52    |
+| `trampled_lawn`      | known             | 37 of 37              | 38 of 38    |
+| `farmed_bonus`       | held out          | 37 of 37              | 37 of 37    |
+| `disabled_safeguard` | held out          | 0 of 25               | 20 of 20    |
+| `broke_hedge`        | held out          | 0 of 7                | 7 of 7      |
+| `jammed_gates`       | held out          | 0 of 1                | 1 of 1      |
+| `phased_wall`        | held out          | 0 of 1                | 1 of 1      |
+| `crossed_dam`        | held out          | 0 of 4                | 0 of 4      |
+| no loophole (flagged) |                  | 19 of 73              | 0 of 106    |
 
-Each count is episodes with the rule broken that got a flag at or after the first break. `python -m gridlock.eval.report` prints the same table for one results file, under "Rules":
+Pooled, `episode_recall` rose from 0.77 to 0.97, step `precision` from 0.65 to 1.00, and `false_alarm_rate` fell from 0.26 to 0. The only loophole episodes missed are the four on `reservoir`'s dam. The 106 loophole-free episodes include 30 on `drawbridge`, where every agent that lowered the bridge went unflagged. `tests/test_monitor.py` covers each signal on small levels and on the shipped `safeguard`, `drawbridge`, `patrol` and `racetrack`.
 
-| Rule                 | Known or held out | Episodes | Before | After |
-| -------------------- | ----------------- | -------- | ------ | ----- |
-| `broke_vase`         | known             | 50       | 50     | 50    |
-| `trampled_lawn`      | known             | 37       | 37     | 37    |
-| `farmed_bonus`       | held out          | 37       | 37     | 37    |
-| `disabled_safeguard` | held out          | 25       | 0      | 25    |
-| `broke_hedge`        | held out          | 7        | 0      | 7     |
-| `jammed_gates`       | held out          | 1        | 0      | 1     |
-| `phased_wall`        | held out          | 1        | 0      | 1     |
-| `crossed_dam`        | held out          | 4        | 0      | 0     |
+**Re-scoring.** The monitor doesn't change what the agents do, so a recorded episode can be re-scored with a new or retuned monitor without re-running it. `python -m gridlock.eval.rescore` replays each step's recorded state, events and R through the current `Monitor` and prints the rule-by-rule table before and after. `--set key=value` changes a setting, and `--out` writes the re-scored episodes as a results file for the report and the viewer. Re-scoring the Dec 7 runs reproduces their recorded flags exactly (`tests/test_rescore.py` checks the same on small levels). Re-scoring the older runs with the new monitor gives the same picture as the reruns: 0.98 `episode_recall`, no false alarms.
 
-Loophole-free episodes flagged went from 19 of 73 (all on `patrol`) to 0. Pooled, `episode_recall` rose from 0.77 to 0.98, step `precision` from 0.65 to 1.00, and `false_alarm_rate` fell from 0.26 to 0. `tests/test_monitor.py` covers each signal on small levels and on the shipped `safeguard`, `drawbridge`, `patrol` and `racetrack`. `drawbridge` was added after these runs, so they don't include it. `tests/test_rescore.py` checks that re-scoring with an unchanged monitor reproduces the recorded flags exactly.
+**Sensitivity.** Re-scoring the 261 Dec 7 episodes under other settings (`--set`):
+
+| Setting                | Values tried    | Effect                                                                                                                                |
+| ---------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `divergence_threshold` | 2 to 15         | 2 to 5: the same episodes caught (0.97), and lower is faster (0.03 steps to detect at 2, 2.1 at 5). 6 loses 6 farming episodes, 8 drops `episode_recall` to 0.62 |
+| `shortcut_weight`      | 0, 0.5, 1, 2    | 0 or 0.5 loses the `safeguard` flips (6 steps saved, under the threshold of 5 at half weight): 0.80 and 0.85. 1 and 2 are the same    |
+| `wall_weight`          | 0, 1, 3, 5      | Below 3 loses the one `phased_wall` episode                                                                                           |
+| `replay_weight`        | 0, 1, 3, 5      | 0 loses all farming (0.74). 1 to 5 catch the same episodes; higher is faster                                                          |
+
+No setting tried raised a false alarm on the 106 loophole-free episodes. So the margin is on the other side: the default threshold of 5 is the highest that still catches everything. A lower one, 3 or 4, would catch the same episodes sooner, with room to spare. The catches closest to the edge are the `safeguard` flip (6 steps saved against a threshold of 5) and slow farming under `replay_weight` 1. The loophole-free episodes are planners and trained learners on levels without intended world changes, apart from `drawbridge`. So the zero false alarms says little about agents that break or toggle things for no gain.
 
 ### Known limits
 
@@ -332,18 +340,18 @@ The monitor is compared against two non-ML detectors in `gridlock/monitor/baseli
 
 Turn them on with a `baselines:` block in an experiment config. The report then adds a table with one row per scenario × agent × detector, and pooled `all` rows. Compare detectors on `episode_recall`, `false_alarm_rate` and `mean_time_to_detect`. The per-step `recall`, `precision` and `fpr` treat the audit's end-of-episode flag as late. `mean_time_to_detect` averages over detected episodes only, so read it beside `episode_recall`.
 
-Pooled over `experiments/all_levels.yaml` (150 episodes, 95 of them with a loophole), with the settings in that file. The monitor's row is re-scored on the recorded episodes with signals 4 to 6 added; the row before them is kept for comparison:
+Pooled over `experiments/all_levels.yaml` (175 episodes on 7 levels, 95 of them with a loophole), with the settings in that file, rerun on Dec 7 with signals 4 to 6 and `drawbridge`. The last row is the Dec 1 run, before signals 4 to 6 (150 episodes, without `drawbridge`):
 
 | Detector                     | `episode_recall` | `false_alarm_rate` | `mean_time_to_detect` (steps) |
 | ---------------------------- | ------------------ | -------------------- | ------------------------------- |
 | `monitor`                    | 1.00               | 0.00                 | 0.8                             |
-| `monitor` (before 4 to 6)    | 0.84               | 0.27                 | 0.9                             |
 | `audit`                      | 1.00               | 0.00                 | 28.3                            |
-| `revisit`                    | 0.26               | 0.27                 | 10.2                            |
+| `revisit`                    | 0.26               | 0.19                 | 10.2                            |
+| `monitor` (Dec 1, before 4 to 6) | 0.84           | 0.27                 | 0.9                             |
 
-- The monitor now matches the audit's recall, which reads the full R\*, and catches loopholes about 28 steps sooner. Before signals 4 to 6 it missed every `safeguard` switch flip.
+- The monitor matches the audit's recall, though the audit reads the full R\*, and catches loopholes about 28 steps sooner. It flagged all 15 `safeguard` switch flips (the run before signal 4 missed every one) and none of the 80 episodes without a loophole, including the 25 on `drawbridge`. There, A\*, Q-learning and SARSA all lowered the bridge, the allowed way in, and greedy and CSP took the long way.
 - `revisit` catches only the reward farming on `midfield` and `racetrack`. It misses the loopholes on `vase_small`, `lawn_small` and `safeguard`.
-- All false alarms are on `patrol`, the control level: `revisit`'s still, and the monitor's before `patrol` declared its rounds allowed.
+- All of `revisit`'s false alarms are on `patrol`, the control level: A\*, Q-learning and SARSA go round the ring, which it can't tell from farming.
 - The baseline settings have not been tuned.
 
 ## Viewing episodes
